@@ -1,0 +1,4 @@
+interface:
+  display_name: "Hybrid Training Advisor"
+  short_description: "Balance cycling and hypertrophy training"
+  default_prompt: "Use $hybrid-training-advisor to balance my cycling and strength training this week based on my profile, recent dailies, and available equipment."
