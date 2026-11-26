@@ -1,0 +1,26 @@
+[[exercises]]
+key = "katana_triceps_extension"
+name = "Katana unilateral"
+aliases = ["Katana", "Single-arm cable overhead triceps extension"]
+provenance = ["User-confirmed Fitbod exercise equivalence; task spec S7"]
+verification = "Fitbod name and Spanish display alias confirmed by user"
+execution_condition = "Unilateral exercise; one set includes both arms. Repetitions and load are per arm; rest follows both arms."
+
+[exercises.providers.fitbod]
+name = "Single Arm Overhead Cable Tricep Extension"
+aliases = ["Extensión de Tríceps a Una Mano por Encima de la Cabeza en Polea"]
+equivalence = "exact"
+provenance = ["Task spec S7; user-confirmed Fitbod exercise"]
+verification = "user-confirmed"
+
+[exercises.providers.garmin]
+name = "Cable Overhead Triceps Extension"
+equivalence = "approximate"
+category = "TRICEPS_EXTENSION"
+enum = "CABLE_OVERHEAD_TRICEPS_EXTENSION"
+provenance = ["Garmin exercise catalog JSON; task spec S7"]
+verification = "Generic Garmin entry verified in packaged Garmin exercise catalog"
+instructions = [
+  "Perform one arm at a time on each set.",
+  "Repetitions and load are per arm; complete both arms before resting.",
+]

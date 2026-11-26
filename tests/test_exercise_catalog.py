@@ -1,9 +1,14 @@
 import pytest
 
 from training_sync.domain.exercise_catalog import (
+    AmbiguousExerciseError,
     ExerciseCatalog,
     ExerciseIdentity,
     ProviderBinding,
+    load_packaged_exercise_catalog,
+)
+from training_sync.domain.exercise_catalog import (
+    load_exercise_catalog as load_shared_exercise_catalog,
 )
 from training_sync.weightxreps.exercise_mapping import (
     load_exercise_catalog,
@@ -35,6 +40,129 @@ def test_catalog_rejects_normalized_collisions():
                 ExerciseIdentity(key="pull_up", name="Pull Up", aliases=()),
             )
         )
+
+
+def test_provider_names_and_aliases_are_explicitly_queryable_and_approximate_is_not_exact():
+    exercise = ExerciseIdentity(
+        key="katana_triceps_extension",
+        name="Single-arm cable overhead triceps extension",
+        providers={
+            "fitbod": ProviderBinding(
+                name="Single Arm Overhead Cable Tricep Extension",
+                aliases=("Extensión de Tríceps a Una Mano por Encima de la Cabeza en Polea",),
+            ),
+            "garmin": ProviderBinding(
+                name="Cable Overhead Triceps Extension",
+                equivalence="approximate",
+                category="TRICEPS_EXTENSION",
+                enum="CABLE_OVERHEAD_TRICEPS_EXTENSION",
+                instructions=("Perform both arms; repetitions and load are per arm.",),
+            ),
+        },
+        execution_condition="Unilateral exercise; a set includes both arms.",
+    )
+    catalog = ExerciseCatalog((exercise,))
+
+    assert catalog.resolve_provider_name(
+        "fitbod", "Extensión de Tríceps a Una Mano por Encima de la Cabeza en Polea"
+    ) == exercise
+    with pytest.raises(KeyError):
+        catalog.resolve_provider_name("garmin", "Cable Overhead Triceps Extension")
+    assert catalog.resolve_provider_name(
+        "garmin", "Cable Overhead Triceps Extension", include_approximate=True
+    ) == exercise
+    assert exercise.providers["garmin"].enum == "CABLE_OVERHEAD_TRICEPS_EXTENSION"
+    assert exercise.providers["garmin"].instructions
+
+
+def test_provider_name_collisions_are_reported_not_first_matched():
+    catalog = ExerciseCatalog(
+        (
+            ExerciseIdentity("one", "One", providers={"fitbod": ProviderBinding("Same")} ),
+            ExerciseIdentity("two", "Two", providers={"fitbod": ProviderBinding("Same")} ),
+        )
+    )
+    with pytest.raises(AmbiguousExerciseError) as error:
+        catalog.resolve_provider_name("fitbod", "Same")
+    assert tuple(item.key for item in error.value.candidates) == ("one", "two")
+
+
+def test_packaged_catalog_contains_verified_katana_mapping():
+    catalog = load_packaged_exercise_catalog()
+    katana = catalog.resolve("Katana unilateral")
+
+    assert katana.key == "katana_triceps_extension"
+    assert catalog.resolve("Katana") == katana
+    assert catalog.resolve("Single-arm cable overhead triceps extension") == katana
+    assert catalog.resolve_provider_name(
+        "fitbod", "Single Arm Overhead Cable Tricep Extension"
+    ) == katana
+    assert catalog.resolve_provider_name(
+        "fitbod", "Extensión de Tríceps a Una Mano por Encima de la Cabeza en Polea"
+    ) == katana
+    garmin = katana.providers["garmin"]
+    assert garmin.equivalence == "approximate"
+    assert garmin.category == "TRICEPS_EXTENSION"
+    assert garmin.enum == "CABLE_OVERHEAD_TRICEPS_EXTENSION"
+    assert garmin.instructions
+    assert katana.execution_condition
+
+
+def test_catalog_rejects_duplicate_stable_keys_even_with_distinct_names():
+    with pytest.raises(ValueError, match="Duplicate exercise key 'same_key'"):
+        ExerciseCatalog(
+            (
+                ExerciseIdentity("same_key", "First name"),
+                ExerciseIdentity("same_key", "Second name"),
+            )
+        )
+
+
+def test_shared_catalog_rejects_invalid_equivalence_from_toml(tmp_path):
+    path = tmp_path / "catalog.toml"
+    path.write_text(
+        '[[exercises]]\nkey = "x"\nname = "X"\n'
+        '[exercises.providers.fitbod]\nname = "X"\nequivalence = "similar"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="equivalence must be 'exact' or 'approximate'"):
+        load_shared_exercise_catalog(path)
+
+
+def test_shared_catalog_requires_exercises_array(tmp_path):
+    path = tmp_path / "catalog.toml"
+    path.write_text('version = 1\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="requires an 'exercises' array"):
+        load_shared_exercise_catalog(path)
+
+
+@pytest.mark.parametrize(
+    ("toml", "message"),
+    [
+        ('[[exercises]]\nkey = "x"\nname = "X"\naliases = "Wrong"\n', "aliases must be an array of nonblank strings"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\naliases = [" "]\n', "aliases must be an array of nonblank strings"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\n[exercises.providers.fitbod]\nname = "F"\ninstructions = "both arms"\n', "instructions must be an array of nonblank strings"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\n[exercises.providers.fitbod]\nname = "F"\nremote_id = "123"\n', "remote_id must be an integer"),
+        ('[[exercises]]\nkey = " "\nname = "X"\n', "key must be a nonblank string"),
+        ('[[exercises]]\nkey = "x"\nname = " "\n', "name must be a nonblank string"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\nprovenance = "source"\n', "provenance must be an array of nonblank strings"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\nverification = 2\n', "verification must be a string"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\nexecution_condition = 2\n', "execution_condition must be a string"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\nproviders = "Fitbod"\n', "providers must be a table"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\n[exercises.providers]\nfitbod = "broken"\n', "provider \'fitbod\' must be a table"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\n[exercises.providers.fitbod]\nname = "F"\ncreate_if_missing = "yes"\n', "create_if_missing must be a boolean"),
+        ('[[exercises]]\nkey = "x"\nname = "X"\n[exercises.providers.fitbod]\nname = "F"\ncategory = 1\n', "category must be a string"),
+    ],
+)
+def test_shared_catalog_rejects_malformed_toml_without_mutation(tmp_path, toml, message):
+    path = tmp_path / "catalog.toml"
+    path.write_text(toml, encoding="utf-8")
+    original = path.read_bytes()
+
+    with pytest.raises(ValueError, match=message):
+        load_shared_exercise_catalog(path)
+
+    assert path.read_bytes() == original
 
 
 def test_legacy_read_is_non_mutating_and_explicit_save_backs_up_and_reads_back(tmp_path):

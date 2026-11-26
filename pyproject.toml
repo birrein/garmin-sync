@@ -16,6 +16,9 @@ dependencies = [
 [project.scripts]
 training-sync = "training_sync.cli:main"
 
+[tool.setuptools.package-data]
+training_sync = ["data/*.toml"]
+
 [dependency-groups]
 dev = [
     "pytest",
