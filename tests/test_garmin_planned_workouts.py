@@ -739,6 +739,10 @@ def test_katana_uses_authorized_garmin_approximation_and_preserves_unilateral_cu
     active = active_steps(projection)
 
     assert projection.resolutions[0].source == "authorized_approximation"
+    assert projection.resolutions[0].instructions == (
+        "Perform one arm at a time on each set.",
+        "Repetitions and load are per arm; complete both arms before resting.",
+    )
     assert [(step["category"], step["exerciseName"]) for step in active] == [
         ("TRICEPS_EXTENSION", "CABLE_OVERHEAD_TRICEPS_EXTENSION")
     ] * 2
@@ -797,6 +801,176 @@ def test_explicit_same_garmin_choice_keeps_authorized_unilateral_instructions():
     assert "both arms before resting" in step["description"]
 
 
+def test_cross_policy_collision_is_visible_but_explicit_destination_disambiguates(monkeypatch):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            key="verified_exact", name="Exact global identity",
+            providers={
+                "fitbod": ProviderBinding("Colliding source", verification="user-confirmed"),
+                "garmin": ProviderBinding(
+                    "Exact Garmin", category="ROW", enum="EXACT_ENUM",
+                    verification="verified",
+                ),
+            },
+        ),
+        ExerciseIdentity(
+            key="authorized_approx", name="Approximate global identity",
+            providers={
+                "fitbod": ProviderBinding("Colliding source", verification="user-confirmed"),
+                "garmin": ProviderBinding(
+                    "Approximate Garmin", equivalence="approximate",
+                    category="ROW", enum="APPROX_ENUM",
+                    mapping_policy="authorized_approximation",
+                    instructions=("Approved execution cue.",),
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+    garmin_dict = {
+        "EXACT GARMIN": {"category": "ROW", "name": "EXACT_ENUM"},
+        "APPROXIMATE GARMIN": {"category": "ROW", "name": "APPROX_ENUM"},
+    }
+
+    with pytest.raises(ExerciseResolutionConflictError, match="conflicting Garmin mappings"):
+        planned_module.resolve_garmin_exercise("Colliding source", garmin_dict=garmin_dict)
+
+    explicit = planned_module.resolve_garmin_exercise(
+        "Colliding source", garmin_name="Approximate Garmin", garmin_dict=garmin_dict
+    )
+    assert explicit.mapping == {"category": "ROW", "name": "APPROX_ENUM"}
+    assert explicit.instructions == ("Approved execution cue.",)
+
+
+def test_global_identity_wins_over_its_same_unverified_provider_alias_and_keeps_instructions(monkeypatch):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            "same_global_and_source", "Restricted label",
+            providers={
+                "fitbod": ProviderBinding(
+                    "Restricted label", equivalence="exact", verification="not verified"
+                ),
+                "garmin": ProviderBinding(
+                    "Approved approximate target", equivalence="approximate",
+                    category="ROW", enum="APPROXIMATE_ENUM",
+                    mapping_policy="authorized_approximation",
+                    instructions=("Preserve the approved execution cue.",),
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+
+    resolution = planned_module.resolve_garmin_exercise(
+        "Restricted-label",
+        garmin_dict={"APPROVED APPROXIMATE TARGET": {
+            "category": "ROW", "name": "APPROXIMATE_ENUM"
+        }},
+    )
+
+    assert resolution.source == "authorized_approximation"
+    assert resolution.instructions == ("Preserve the approved execution cue.",)
+
+
+def test_explicit_exact_and_approximate_shared_target_collision_is_visible(monkeypatch):
+    shared_source = ProviderBinding("Shared source", verification="user-confirmed")
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            "exact_identity", "Exact identity", providers={
+                "fitbod": shared_source,
+                "garmin": ProviderBinding(
+                    "Shared Garmin target", category="ROW", enum="SHARED_ENUM",
+                    verification="verified",
+                ),
+            },
+        ),
+        ExerciseIdentity(
+            "approx_identity", "Approximate identity", providers={
+                "fitbod": shared_source,
+                "garmin": ProviderBinding(
+                    "Shared Garmin target", equivalence="approximate", category="ROW",
+                    enum="SHARED_ENUM", mapping_policy="authorized_approximation",
+                    instructions=("Approximate-only execution cue.",),
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+    garmin_dict = {"SHARED GARMIN TARGET": {"category": "ROW", "name": "SHARED_ENUM"}}
+
+    with pytest.raises(ExerciseResolutionConflictError, match="conflicting Garmin mappings"):
+        planned_module.resolve_garmin_exercise(
+            "Shared source", garmin_name="Shared Garmin target", garmin_dict=garmin_dict
+        )
+
+
+def test_explicit_shared_target_with_multiple_source_identities_is_conflict(monkeypatch):
+    target = ProviderBinding(
+        "Shared Garmin destination", equivalence="approximate", category="ROW",
+        enum="SHARED_ENUM", mapping_policy="authorized_approximation",
+    )
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            "first", "First global identity",
+            providers={
+                "fitbod": ProviderBinding("Shared source", verification="user-confirmed"),
+                "garmin": ProviderBinding(
+                    "Shared Garmin destination", equivalence="approximate", category="ROW",
+                    enum="SHARED_ENUM", mapping_policy="authorized_approximation",
+                    instructions=("First execution condition.",),
+                ),
+            },
+        ),
+        ExerciseIdentity(
+            "second", "Second global identity",
+            providers={
+                "fitbod": ProviderBinding("Shared source", verification="user-confirmed"),
+                "garmin": ProviderBinding(
+                    target.name, equivalence=target.equivalence, category=target.category,
+                    enum=target.enum, mapping_policy=target.mapping_policy,
+                    instructions=("Different execution condition.",),
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+    garmin_dict = {"SHARED GARMIN DESTINATION": {"category": "ROW", "name": "SHARED_ENUM"}}
+
+    with pytest.raises(ExerciseResolutionConflictError, match="conflicting Garmin mappings for explicit destination"):
+        planned_module.resolve_garmin_exercise(
+            "Shared source", garmin_name="Shared Garmin destination", garmin_dict=garmin_dict
+        )
+
+
+@pytest.mark.parametrize("verification", [None, "unverified", "not independently re-verified"])
+def test_planned_route_rejects_nonpositive_source_alias_but_keeps_global_identity(
+    monkeypatch, verification
+):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            "verified_global", "Global canonical identity",
+            providers={
+                "fitbod": ProviderBinding(
+                    "Restricted provider alias", verification=verification
+                ),
+                "garmin": ProviderBinding(
+                    "Verified Garmin", category="ROW", enum="VERIFIED_ENUM",
+                    verification="verified",
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+    garmin_dict = {"VERIFIED GARMIN": {"category": "ROW", "name": "VERIFIED_ENUM"}}
+
+    with pytest.raises(ExerciseResolutionError):
+        planned_module.resolve_garmin_exercise("Restricted provider alias", garmin_dict=garmin_dict)
+    resolution = planned_module.resolve_garmin_exercise(
+        "Global canonical identity", garmin_dict=garmin_dict
+    )
+    assert resolution.mapping == {"category": "ROW", "name": "VERIFIED_ENUM"}
+
+
 def test_generic_catalog_authorized_mapping_needs_no_exercise_key_special_case(monkeypatch):
     catalog = ExerciseCatalog((
         ExerciseIdentity(
@@ -804,7 +978,9 @@ def test_generic_catalog_authorized_mapping_needs_no_exercise_key_special_case(m
             name="Future Directional Exercise",
             aliases=("Future alias",),
             providers={
-                "fitbod": ProviderBinding("Fitbod Future Name", aliases=("Fitbod Alias",)),
+                "fitbod": ProviderBinding(
+                    "Fitbod Future Name", aliases=("Fitbod Alias",), verification="user-confirmed"
+                ),
                 "garmin": ProviderBinding(
                     "Future Garmin Substitute",
                     equivalence="approximate",
@@ -984,7 +1160,10 @@ def test_verified_exact_cross_provider_binding_routes_without_policy(monkeypatch
             name="Verified Source Exercise",
             aliases=("Verified Source Alias",),
             providers={
-                "fitbod": ProviderBinding("Fitbod Verified Name", aliases=("Fitbod Verified Alias",)),
+                "fitbod": ProviderBinding(
+                    "Fitbod Verified Name", aliases=("Fitbod Verified Alias",),
+                    verification="user-confirmed",
+                ),
                 "garmin": ProviderBinding(
                     "Verified Garmin Exercise",
                     category="ROW",

@@ -20,6 +20,7 @@ from training_sync.domain.exercise_catalog import (
     ExerciseCatalog,
     ExerciseIdentity,
     ProviderBinding,
+    is_positive_verification,
     load_packaged_exercise_catalog,
     normalize_exercise_identity,
 )
@@ -225,27 +226,16 @@ def resolve_garmin_exercise(
     if custom is not None:
         return ExerciseResolution(name, name, custom, "existing_mapping")
 
-    authorized = _resolve_policy_mapping(
-        name, shared_catalog, policy="authorized_approximation", include_global=True
-    )
-    if authorized is not None:
-        _, binding = authorized
+    routed = _resolve_catalog_route(name, shared_catalog)
+    if routed is not None:
+        _, binding = routed
+        authorized = binding.mapping_policy == "authorized_approximation"
         return ExerciseResolution(
             name,
             binding.name,
             {"category": binding.category, "name": binding.enum},
-            "authorized_approximation",
-            binding.instructions,
-        )
-
-    exact_binding = _resolve_exact_catalog_mapping(name, shared_catalog)
-    if exact_binding is not None:
-        _, binding = exact_binding
-        return ExerciseResolution(
-            name,
-            binding.name,
-            {"category": binding.category, "name": binding.enum},
-            "catalog",
+            "authorized_approximation" if authorized else "catalog",
+            binding.instructions if authorized else (),
         )
 
     # Keep the established adapter behavior in the normal exact-name path.
@@ -848,72 +838,48 @@ def _resolve_custom_mapping(
     )
 
 
-def _resolve_exact_catalog_mapping(
+def _eligible_catalog_routes(
+    name: str, catalog: ExerciseCatalog
+) -> list[tuple[ExerciseIdentity, ProviderBinding]]:
+    """Collect policy-eligible routes from a global identity or verified source name."""
+    global_key: str | None
+    try:
+        global_key = catalog.resolve(name).key
+    except KeyError:
+        global_key = None
+
+    normalized = normalize_exercise_identity(name)
+    candidates: dict[str, ExerciseIdentity] = {}
+    for exercise in catalog.exercises:
+        source = exercise.providers.get("fitbod")
+        provider_match = bool(
+            source
+            and source.equivalence == "exact"
+            and is_positive_verification(source.verification)
+            and normalized
+            in {normalize_exercise_identity(value) for value in (source.name, *source.aliases)}
+        )
+        if exercise.key == global_key or provider_match:
+            candidates[exercise.key] = exercise
+
+    routes = []
+    for exercise in candidates.values():
+        binding = exercise.providers.get("garmin")
+        if binding is None or binding.category is None or binding.enum is None:
+            continue
+        if binding.mapping_policy == "authorized_approximation" or (
+            binding.mapping_policy is None
+            and binding.equivalence == "exact"
+            and is_positive_verification(binding.verification)
+        ):
+            routes.append((exercise, binding))
+    return routes
+
+
+def _resolve_catalog_route(
     name: str, catalog: ExerciseCatalog
 ) -> tuple[ExerciseIdentity, ProviderBinding] | None:
-    matches: dict[str, ExerciseIdentity] = {}
-    try:
-        exercise = catalog.resolve(name)
-    except KeyError:
-        pass
-    else:
-        matches[exercise.key] = exercise
-    try:
-        exercise = catalog.resolve_provider_name("fitbod", name)
-    except KeyError:
-        pass
-    else:
-        matches[exercise.key] = exercise
-
-    routed = [
-        (exercise, binding)
-        for exercise in matches.values()
-        if (binding := exercise.providers.get("garmin"))
-        and binding.equivalence == "exact"
-        and binding.mapping_policy is None
-        and binding.verification in {"verified", "user-confirmed"}
-        and binding.category is not None
-        and binding.enum is not None
-    ]
-    if not routed:
-        return None
-    if len(routed) > 1:
-        rendered = ", ".join(sorted(exercise.key for exercise, _ in routed))
-        raise ExerciseResolutionConflictError(
-            f"Exercise '{name}' has conflicting Garmin mappings: {rendered}"
-        )
-    return routed[0]
-
-
-def _resolve_policy_mapping(
-    name: str,
-    catalog: ExerciseCatalog,
-    *,
-    policy: str,
-    include_global: bool,
-) -> tuple[ExerciseIdentity, ProviderBinding] | None:
-    matches: dict[str, ExerciseIdentity] = {}
-    if include_global:
-        try:
-            exercise = catalog.resolve(name)
-        except KeyError:
-            pass
-        else:
-            matches[exercise.key] = exercise
-    try:
-        exercise = catalog.resolve_provider_name(
-            "fitbod", name, include_approximate=True
-        )
-    except KeyError:
-        pass
-    else:
-        matches[exercise.key] = exercise
-    routed = [
-        (exercise, exercise.providers["garmin"])
-        for exercise in matches.values()
-        if (binding := exercise.providers.get("garmin"))
-        and binding.mapping_policy == policy
-    ]
+    routed = _eligible_catalog_routes(name, catalog)
     if not routed:
         return None
     if len(routed) > 1:
@@ -927,19 +893,22 @@ def _resolve_policy_mapping(
 def _matching_authorized_instructions(
     name: str, mapping: Mapping[str, Any], catalog: ExerciseCatalog
 ) -> tuple[str, ...]:
-    routed = _resolve_policy_mapping(
-        name, catalog, policy="authorized_approximation", include_global=True
-    )
-    if routed is None:
-        return ()
-    _, binding = routed
-    if (
-        _normalize_garmin_label(str(mapping.get("category", "")))
+    """Resolve explicit-destination metadata through the same eligible route set."""
+    candidates = [
+        (exercise, binding)
+        for exercise, binding in _eligible_catalog_routes(name, catalog)
+        if _normalize_garmin_label(str(mapping.get("category", "")))
         == _normalize_garmin_label(str(binding.category or ""))
         and _normalize_garmin_label(str(mapping.get("name", "")))
         == _normalize_garmin_label(str(binding.enum or ""))
-    ):
-        return binding.instructions
+    ]
+    if len(candidates) > 1:
+        rendered = ", ".join(sorted(exercise.key for exercise, _ in candidates))
+        raise ExerciseResolutionConflictError(
+            f"Exercise '{name}' has conflicting Garmin mappings for explicit destination: {rendered}"
+        )
+    if candidates and candidates[0][1].mapping_policy == "authorized_approximation":
+        return candidates[0][1].instructions
     return ()
 
 

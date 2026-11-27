@@ -574,6 +574,9 @@ def test_conflicting_shared_source_bindings_remain_unresolved(monkeypatch):
         "first_lift",
         "second_lift",
     ]
+    assert exc.value.payload()["unresolved"][0]["shared_identity_candidates"] == [
+        "first_lift", "second_lift"
+    ]
     assert {
         (candidate.weightxreps_id, candidate.weightxreps_name)
         for candidate in exc.value.unresolved[0].candidates
@@ -634,29 +637,33 @@ def test_explicit_positive_weightxreps_verification_states_resolve(
     ) == {"Verified Source": 201}
 
 
-def test_negated_reverification_status_does_not_authorize_shared_target(monkeypatch):
+@pytest.mark.parametrize("verification", [None, "unverified", "not independently re-verified"])
+def test_unverified_target_does_not_authorize_shared_route(monkeypatch, verification):
     _inject_shared_catalog(
         monkeypatch,
         ExerciseIdentity(
             key="unverified_lift",
             name="Unverified Lift",
             providers={
-                "fitbod": ProviderBinding(name="Unverified Source"),
+                "fitbod": ProviderBinding(name="Unverified Source", verification="verified"),
                 "weightxreps": ProviderBinding(
                     name="Remote Unverified Lift",
-                    verification="not independently re-verified",
+                    verification=verification,
                 ),
             },
         ),
     )
 
-    with pytest.raises(ExerciseResolutionRequired):
+    with pytest.raises(ExerciseResolutionRequired) as exc:
         resolve_exercise_ids(
             date="2026-06-20",
             exercise_names=["Unverified Source"],
             local_mappings=[],
             remote_exercise_ids={"Remote Unverified Lift": 202},
         )
+    unresolved = exc.value.payload()["unresolved"][0]
+    assert unresolved["reason"] == "no_local_mapping"
+    assert "shared_identity_candidates" not in unresolved
 
 
 def test_conflicting_normalized_remote_target_names_remain_unresolved(monkeypatch):

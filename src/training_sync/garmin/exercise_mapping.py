@@ -5,7 +5,10 @@ import json
 import logging
 import os
 
-from training_sync.domain.exercise_catalog import load_packaged_exercise_catalog
+from training_sync.domain.exercise_catalog import (
+    is_positive_verification,
+    load_packaged_exercise_catalog,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +39,7 @@ def _routed_fitbod_map(policy: str) -> dict[str, dict[str, str]]:
 
 def _catalog_import_mapping(name_upper: str) -> dict[str, str] | None:
     """Resolve source/global import names through an authorized Garmin route."""
-    matches: list[dict[str, str]] = []
+    matches: list[tuple[str, dict[str, str]]] = []
     for exercise in load_packaged_exercise_catalog().exercises:
         garmin = exercise.providers.get("garmin")
         fitbod = exercise.providers.get("fitbod")
@@ -46,23 +49,23 @@ def _catalog_import_mapping(name_upper: str) -> dict[str, str] | None:
         verified_exact = (
             garmin.mapping_policy is None
             and garmin.equivalence == "exact"
-            and garmin.verification in {"verified", "user-confirmed"}
-            and fitbod is not None
-            and fitbod.equivalence == "exact"
+            and is_positive_verification(garmin.verification)
         )
         if not authorized and not verified_exact:
             continue
         names = [exercise.name, *exercise.aliases]
-        if fitbod is not None and (authorized or fitbod.equivalence == "exact"):
+        if fitbod is not None and fitbod.equivalence == "exact" and is_positive_verification(
+            fitbod.verification
+        ):
             names.extend((fitbod.name, *fitbod.aliases))
         if name_upper not in {name.upper() for name in names}:
             continue
-        matches.append({"category": garmin.category, "name": garmin.enum})
+        matches.append((exercise.key, {"category": garmin.category, "name": garmin.enum}))
 
-    identities = {(mapping["category"], mapping["name"]) for mapping in matches}
+    identities = {key for key, _ in matches}
     if len(identities) > 1:
         raise ValueError(f"Conflicting exact Garmin import routes for {name_upper!r}")
-    return matches[0] if matches else None
+    return matches[0][1] if matches else None
 
 
 # Public compatibility export; the TOML catalog is the sole source of truth.

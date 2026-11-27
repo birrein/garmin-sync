@@ -75,6 +75,22 @@ def test_provider_names_and_aliases_are_explicitly_queryable_and_approximate_is_
     assert exercise.providers["garmin"].instructions
 
 
+def test_reverse_provider_id_collisions_are_reported_and_approximate_ids_are_excluded():
+    catalog = ExerciseCatalog((
+        ExerciseIdentity("one", "One", providers={"weightxreps": ProviderBinding("One", remote_id=17)}),
+        ExerciseIdentity("two", "Two", providers={"weightxreps": ProviderBinding("Two", remote_id=17)}),
+        ExerciseIdentity("approx", "Approx", providers={
+            "weightxreps": ProviderBinding("Approx", remote_id=18, equivalence="approximate")
+        }),
+    ))
+
+    with pytest.raises(AmbiguousExerciseError) as error:
+        catalog.resolve_provider("weightxreps", 17)
+    assert tuple(item.key for item in error.value.candidates) == ("one", "two")
+    with pytest.raises(KeyError):
+        catalog.resolve_provider("weightxreps", 18)
+
+
 def test_provider_name_collisions_are_reported_not_first_matched():
     catalog = ExerciseCatalog(
         (
@@ -173,6 +189,17 @@ def test_mapping_policy_is_explicit_and_rejects_unknown_values(tmp_path):
         load_shared_exercise_catalog(path)
 
 
+def test_shared_catalog_rejects_unknown_provider_field_with_context(tmp_path):
+    path = tmp_path / "catalog.toml"
+    path.write_text(
+        '[[exercises]]\nkey = "x"\nname = "X"\n'
+        '[exercises.providers.fitbod]\nname = "F"\nequivalnce = "exact"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="exercise 'x' provider 'fitbod'.*unknown field 'equivalnce'"):
+        load_shared_exercise_catalog(path)
+
+
 def test_shared_catalog_rejects_invalid_equivalence_from_toml(tmp_path):
     path = tmp_path / "catalog.toml"
     path.write_text(
@@ -180,8 +207,16 @@ def test_shared_catalog_rejects_invalid_equivalence_from_toml(tmp_path):
         '[exercises.providers.fitbod]\nname = "X"\nequivalence = "similar"\n',
         encoding="utf-8",
     )
-    with pytest.raises(ValueError, match="equivalence must be 'exact' or 'approximate'"):
+    with pytest.raises(ValueError, match="exercise 'x' provider 'fitbod'.*equivalence must be 'exact' or 'approximate'"):
         load_shared_exercise_catalog(path)
+
+
+def test_legacy_override_rejects_approximate_equivalence():
+    with pytest.raises(ValueError, match="legacy_override requires exact equivalence"):
+        ProviderBinding(
+            "Target", equivalence="approximate", category="ROW", enum="TARGET",
+            mapping_policy="legacy_override",
+        )
 
 
 def test_shared_catalog_requires_exercises_array(tmp_path):

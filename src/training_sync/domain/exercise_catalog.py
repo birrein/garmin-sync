@@ -23,6 +23,11 @@ class AmbiguousExerciseError(ValueError):
         super().__init__(f"Ambiguous exercise binding {query!r}: {keys}")
 
 
+def is_positive_verification(value: str | None) -> bool:
+    """Whether verification explicitly supports an automatic exact route."""
+    return value in {"verified", "user-confirmed"}
+
+
 @dataclass(frozen=True)
 class ProviderBinding:
     name: str
@@ -48,6 +53,8 @@ class ProviderBinding:
             raise ValueError("mapping_policy requires Garmin category and enum")
         if self.mapping_policy == "authorized_approximation" and self.equivalence != "approximate":
             raise ValueError("authorized_approximation requires approximate equivalence")
+        if self.mapping_policy == "legacy_override" and self.equivalence != "exact":
+            raise ValueError("legacy_override requires exact equivalence")
 
 
 @dataclass(frozen=True)
@@ -151,6 +158,7 @@ def load_packaged_exercise_catalog() -> ExerciseCatalog:
 def _catalog_from_data(data: dict[str, object]) -> ExerciseCatalog:
     if "exercises" not in data or not isinstance(data["exercises"], list):
         raise ValueError("Shared exercise catalog requires an 'exercises' array")
+    _reject_unknown_fields(data, {"exercises"}, "catalog")
     for index, item in enumerate(data["exercises"]):
         _require_table(item, f"exercises[{index}]")
     return ExerciseCatalog(tuple(_exercise_from_data(item) for item in data["exercises"]))
@@ -158,6 +166,11 @@ def _catalog_from_data(data: dict[str, object]) -> ExerciseCatalog:
 
 def _exercise_from_data(data: dict[str, object]) -> ExerciseIdentity:
     context = f"exercise {data.get('key', '<unknown>')!r}"
+    _reject_unknown_fields(
+        data,
+        {"key", "name", "aliases", "providers", "provenance", "verification", "execution_condition"},
+        context,
+    )
     key = _required_string(data, "key", context)
     name = _required_string(data, "name", context)
     aliases = _string_array(data, "aliases", context)
@@ -175,6 +188,11 @@ def _exercise_from_data(data: dict[str, object]) -> ExerciseIdentity:
             raise ValueError(f"{context} provider names must be nonblank strings")
         binding_context = f"{context} provider {provider_name!r}"
         binding = _require_table(raw_binding, binding_context)
+        _reject_unknown_fields(
+            binding,
+            {"name", "remote_id", "create_if_missing", "aliases", "equivalence", "provenance", "verification", "category", "enum", "mapping_policy", "instructions"},
+            binding_context,
+        )
         binding_name = _required_string(binding, "name", binding_context)
         remote_id = binding.get("remote_id")
         if remote_id is not None and (not isinstance(remote_id, int) or isinstance(remote_id, bool)):
@@ -186,7 +204,7 @@ def _exercise_from_data(data: dict[str, object]) -> ExerciseIdentity:
             )
         equivalence = binding.get("equivalence", "exact")
         if not isinstance(equivalence, str) or equivalence not in {"exact", "approximate"}:
-            raise ValueError("equivalence must be 'exact' or 'approximate'")
+            raise ValueError(f"{binding_context} equivalence must be 'exact' or 'approximate'")
         mapping_policy = binding.get("mapping_policy")
         if mapping_policy is not None and (
             not isinstance(mapping_policy, str)
@@ -220,6 +238,12 @@ def _exercise_from_data(data: dict[str, object]) -> ExerciseIdentity:
         verification=verification,
         execution_condition=execution_condition,
     )
+
+
+def _reject_unknown_fields(data: dict[str, object], allowed: set[str], context: str) -> None:
+    unknown = sorted(set(data) - allowed)
+    if unknown:
+        raise ValueError(f"{context} has unknown field {unknown[0]!r}")
 
 
 def _require_table(value: object, context: str) -> dict[str, object]:

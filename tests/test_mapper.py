@@ -29,7 +29,8 @@ def test_verified_exact_fitbod_binding_maps_completed_import_without_legacy_poli
             aliases=("Verified Global Alias",),
             providers={
                 "fitbod": ProviderBinding(
-                    "Distinct Fitbod Exact Name", aliases=("Distinct Fitbod Alias",)
+                    "Distinct Fitbod Exact Name", aliases=("Distinct Fitbod Alias",),
+                    verification="user-confirmed",
                 ),
                 "garmin": ProviderBinding(
                     "Verified Garmin Exercise",
@@ -97,13 +98,62 @@ def test_approximate_or_unverified_import_bindings_stay_unknown(monkeypatch, cap
     assert "Exercise 'UNVERIFIED FITBOD SOURCE' not found. Sent as UNKNOWN." in caplog.text
 
 
+@pytest.mark.parametrize("source_equivalence,source_verification", [("exact", "unverified"), ("exact", "not independently re-verified"), ("exact", None), ("approximate", "verified")])
+def test_completed_import_rejects_explicitly_unverified_or_approximate_source_names(
+    monkeypatch, source_equivalence, source_verification
+):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            key="source_policy",
+            name="Global identity remains separate",
+            providers={
+                "fitbod": ProviderBinding(
+                    "Restricted Fitbod Name", equivalence=source_equivalence,
+                    verification=source_verification,
+                ),
+                "garmin": ProviderBinding(
+                    "Verified target", category="ROW", enum="VERIFIED_TARGET",
+                    verification="verified",
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(mapping_module, "load_packaged_exercise_catalog", lambda: catalog)
+    expected = {"category": "ROW", "name": "VERIFIED_TARGET", "probability": 100.0}
+
+    assert get_mapping("Restricted Fitbod Name", {})["category"] == "UNKNOWN"
+    assert get_mapping("Global identity remains separate", {}) == expected
+
+
+def test_global_identity_remains_eligible_when_its_name_is_an_unverified_provider_alias(monkeypatch):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            key="same_global_and_provider_label", name="Shared label",
+            providers={
+                "fitbod": ProviderBinding(
+                    "Shared label", verification="not independently re-verified"
+                ),
+                "garmin": ProviderBinding(
+                    "Verified target", category="ROW", enum="SHARED_TARGET",
+                    verification="verified",
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(mapping_module, "load_packaged_exercise_catalog", lambda: catalog)
+
+    assert get_mapping("Shared label", {}) == {
+        "category": "ROW", "name": "SHARED_TARGET", "probability": 100.0
+    }
+
+
 def test_conflicting_new_import_routes_are_rejected_not_overwritten(monkeypatch):
     catalog = ExerciseCatalog((
         ExerciseIdentity(
             key="first_route",
             name="Shared Exact Source",
             providers={
-                "fitbod": ProviderBinding("Fitbod Shared Source"),
+                "fitbod": ProviderBinding("Fitbod Shared Source", verification="user-confirmed"),
                 "garmin": ProviderBinding(
                     "First Garmin", category="ROW", enum="FIRST_ENUM",
                     verification="verified",
@@ -114,9 +164,9 @@ def test_conflicting_new_import_routes_are_rejected_not_overwritten(monkeypatch)
             key="second_route",
             name="Other Global Name",
             providers={
-                "fitbod": ProviderBinding("Fitbod Shared Source"),
+                "fitbod": ProviderBinding("Fitbod Shared Source", verification="user-confirmed"),
                 "garmin": ProviderBinding(
-                    "Second Garmin", category="ROW", enum="SECOND_ENUM",
+                    "Second Garmin", category="ROW", enum="FIRST_ENUM",
                     verification="verified",
                 ),
             },
