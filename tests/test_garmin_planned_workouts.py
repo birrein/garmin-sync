@@ -1038,6 +1038,31 @@ def test_unverified_exact_workflow_suggestions_do_not_create_automatic_routes(na
         planned_module.resolve_garmin_exercise(name, garmin_dict={})
 
 
+def test_automatic_source_ambiguity_survives_missing_garmin_destination(monkeypatch):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity("first", "First exercise", providers={
+            "fitbod": ProviderBinding("Shared source", verification="verified"),
+            "garmin": ProviderBinding(
+                "Target", category="ROW", enum="TARGET", verification="verified",
+            ),
+        }),
+        ExerciseIdentity("second", "Second exercise", providers={
+            "fitbod": ProviderBinding("Shared source", verification="verified"),
+        }),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+    native_catalog = {"TARGET": {"category": "ROW", "name": "TARGET"}}
+
+    with pytest.raises(ExerciseResolutionConflictError, match="first, second"):
+        planned_module.resolve_garmin_exercise("Shared source", garmin_dict=native_catalog)
+
+    explicit = planned_module.resolve_garmin_exercise(
+        "Shared source", garmin_name="Target", garmin_dict=native_catalog,
+    )
+    assert explicit.source == "explicit_garmin_name"
+    assert explicit.mapping == {"category": "ROW", "name": "TARGET"}
+
+
 def test_generic_garmin_katana_label_does_not_reverse_infer_unilateral_identity():
     plan = planned_workout_from_dict(strength_plan([
         {

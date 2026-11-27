@@ -839,7 +839,7 @@ def _resolve_custom_mapping(
 
 
 def _eligible_catalog_routes(
-    name: str, catalog: ExerciseCatalog
+    name: str, catalog: ExerciseCatalog, *, reject_ambiguous_source: bool = False
 ) -> list[tuple[ExerciseIdentity, ProviderBinding]]:
     """Collect policy-eligible routes from a global identity or verified source name."""
     global_key: str | None
@@ -862,6 +862,12 @@ def _eligible_catalog_routes(
         if exercise.key == global_key or provider_match:
             candidates[exercise.key] = exercise
 
+    if reject_ambiguous_source and len(candidates) > 1:
+        rendered = ", ".join(sorted(candidates))
+        raise ExerciseResolutionConflictError(
+            f"Exercise '{name}' has conflicting Garmin mappings: {rendered}"
+        )
+
     routes = []
     for exercise in candidates.values():
         binding = exercise.providers.get("garmin")
@@ -879,15 +885,8 @@ def _eligible_catalog_routes(
 def _resolve_catalog_route(
     name: str, catalog: ExerciseCatalog
 ) -> tuple[ExerciseIdentity, ProviderBinding] | None:
-    routed = _eligible_catalog_routes(name, catalog)
-    if not routed:
-        return None
-    if len(routed) > 1:
-        rendered = ", ".join(sorted(exercise.key for exercise, _ in routed))
-        raise ExerciseResolutionConflictError(
-            f"Exercise '{name}' has conflicting Garmin mappings: {rendered}"
-        )
-    return routed[0]
+    routed = _eligible_catalog_routes(name, catalog, reject_ambiguous_source=True)
+    return routed[0] if routed else None
 
 
 def _matching_authorized_instructions(
