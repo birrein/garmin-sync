@@ -16,7 +16,13 @@ from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any
 
-from training_sync.domain.exercise_catalog import normalize_exercise_identity
+from training_sync.domain.exercise_catalog import (
+    ExerciseCatalog,
+    ExerciseIdentity,
+    ProviderBinding,
+    load_packaged_exercise_catalog,
+    normalize_exercise_identity,
+)
 from training_sync.domain.planned_workout import (
     LoadSpec,
     PlannedBlock,
@@ -28,11 +34,7 @@ from training_sync.domain.planned_workout import (
     Termination,
     planned_workout_from_dict,
 )
-from training_sync.garmin.exercise_mapping import (
-    FITBOD_CUSTOM_MAP,
-    get_mapping,
-    load_garmin_dict,
-)
+from training_sync.garmin.exercise_mapping import get_mapping, load_garmin_dict
 from training_sync.garmin.workout_steps import (
     RepeatGroupLayout,
     decode_workout_steps,
@@ -84,6 +86,7 @@ class ExerciseResolution:
     selected_name: str
     mapping: dict[str, Any]
     source: str
+    instructions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -210,13 +213,40 @@ def resolve_garmin_exercise(
     """
 
     catalog = garmin_dict if garmin_dict is not None else load_garmin_dict()
+    shared_catalog = load_packaged_exercise_catalog()
     if garmin_name is not None:
         mapping = _resolve_catalog_label(garmin_name, catalog)
-        return ExerciseResolution(name, garmin_name, mapping, "explicit_garmin_name")
+        instructions = _matching_authorized_instructions(name, mapping, shared_catalog)
+        return ExerciseResolution(
+            name, garmin_name, mapping, "explicit_garmin_name", instructions
+        )
 
-    custom = _resolve_custom_mapping(name)
+    custom = _resolve_custom_mapping(name, shared_catalog)
     if custom is not None:
         return ExerciseResolution(name, name, custom, "existing_mapping")
+
+    authorized = _resolve_policy_mapping(
+        name, shared_catalog, policy="authorized_approximation", include_global=True
+    )
+    if authorized is not None:
+        _, binding = authorized
+        return ExerciseResolution(
+            name,
+            binding.name,
+            {"category": binding.category, "name": binding.enum},
+            "authorized_approximation",
+            binding.instructions,
+        )
+
+    exact_binding = _resolve_exact_catalog_mapping(name, shared_catalog)
+    if exact_binding is not None:
+        _, binding = exact_binding
+        return ExerciseResolution(
+            name,
+            binding.name,
+            {"category": binding.category, "name": binding.enum},
+            "catalog",
+        )
 
     # Keep the established adapter behavior in the normal exact-name path.
     # We still inspect normalized candidates below so punctuation and case do
@@ -633,6 +663,8 @@ def _strength_step(
         description_parts.append("Warm-up / approximation set")
     if resolution.source == "explicit_garmin_name":
         description_parts.append(f"(Garmin: {resolution.selected_name})")
+    if resolution.instructions:
+        description_parts.extend(resolution.instructions)
     if planned_set.description:
         description_parts.append(planned_set.description)
     if exercise.description:
@@ -793,15 +825,121 @@ def _provider_safe_step(step: Mapping[str, Any]) -> dict[str, Any]:
     return copied
 
 
-def _resolve_custom_mapping(name: str) -> dict[str, Any] | None:
+def _resolve_custom_mapping(
+    name: str, catalog: ExerciseCatalog
+) -> dict[str, Any] | None:
     normalized_name = _normalize_garmin_label(name)
-    matches: list[dict[str, Any]] = []
-    for alias, mapping in FITBOD_CUSTOM_MAP.items():
-        if _normalize_garmin_label(alias) == normalized_name:
-            matches.append(_without_probability(mapping))
+    matches = [
+        exercise.providers["garmin"]
+        for exercise in catalog.exercises
+        if (source := exercise.providers.get("fitbod"))
+        and (target := exercise.providers.get("garmin"))
+        and target.mapping_policy == "legacy_override"
+        and any(
+            _normalize_garmin_label(alias) == normalized_name
+            for alias in (source.name, *source.aliases)
+        )
+    ]
     if not matches:
         return None
-    return _unique_mapping(matches, name)
+    return _unique_mapping(
+        [{"category": binding.category, "name": binding.enum} for binding in matches],
+        name,
+    )
+
+
+def _resolve_exact_catalog_mapping(
+    name: str, catalog: ExerciseCatalog
+) -> tuple[ExerciseIdentity, ProviderBinding] | None:
+    matches: dict[str, ExerciseIdentity] = {}
+    try:
+        exercise = catalog.resolve(name)
+    except KeyError:
+        pass
+    else:
+        matches[exercise.key] = exercise
+    try:
+        exercise = catalog.resolve_provider_name("fitbod", name)
+    except KeyError:
+        pass
+    else:
+        matches[exercise.key] = exercise
+
+    routed = [
+        (exercise, binding)
+        for exercise in matches.values()
+        if (binding := exercise.providers.get("garmin"))
+        and binding.equivalence == "exact"
+        and binding.mapping_policy is None
+        and binding.category is not None
+        and binding.enum is not None
+    ]
+    if not routed:
+        return None
+    if len(routed) > 1:
+        rendered = ", ".join(sorted(exercise.key for exercise, _ in routed))
+        raise ExerciseResolutionConflictError(
+            f"Exercise '{name}' has conflicting Garmin mappings: {rendered}"
+        )
+    return routed[0]
+
+
+def _resolve_policy_mapping(
+    name: str,
+    catalog: ExerciseCatalog,
+    *,
+    policy: str,
+    include_global: bool,
+) -> tuple[ExerciseIdentity, ProviderBinding] | None:
+    matches: dict[str, ExerciseIdentity] = {}
+    if include_global:
+        try:
+            exercise = catalog.resolve(name)
+        except KeyError:
+            pass
+        else:
+            matches[exercise.key] = exercise
+    try:
+        exercise = catalog.resolve_provider_name(
+            "fitbod", name, include_approximate=True
+        )
+    except KeyError:
+        pass
+    else:
+        matches[exercise.key] = exercise
+    routed = [
+        (exercise, exercise.providers["garmin"])
+        for exercise in matches.values()
+        if (binding := exercise.providers.get("garmin"))
+        and binding.mapping_policy == policy
+    ]
+    if not routed:
+        return None
+    if len(routed) > 1:
+        rendered = ", ".join(sorted(exercise.key for exercise, _ in routed))
+        raise ExerciseResolutionConflictError(
+            f"Exercise '{name}' has conflicting Garmin mappings: {rendered}"
+        )
+    return routed[0]
+
+
+def _matching_authorized_instructions(
+    name: str, mapping: Mapping[str, Any], catalog: ExerciseCatalog
+) -> tuple[str, ...]:
+    routed = _resolve_policy_mapping(
+        name, catalog, policy="authorized_approximation", include_global=True
+    )
+    if routed is None:
+        return ()
+    _, binding = routed
+    if (
+        _normalize_garmin_label(str(mapping.get("category", "")))
+        == _normalize_garmin_label(str(binding.category or ""))
+        and _normalize_garmin_label(str(mapping.get("name", "")))
+        == _normalize_garmin_label(str(binding.enum or ""))
+    ):
+        return binding.instructions
+    return ()
 
 
 def _resolve_catalog_label(

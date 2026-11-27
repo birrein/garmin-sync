@@ -18,9 +18,260 @@ name = "Cable Overhead Triceps Extension"
 equivalence = "approximate"
 category = "TRICEPS_EXTENSION"
 enum = "CABLE_OVERHEAD_TRICEPS_EXTENSION"
+mapping_policy = "authorized_approximation"
 provenance = ["Garmin exercise catalog JSON; task spec S7"]
 verification = "Generic Garmin entry verified in packaged Garmin exercise catalog"
 instructions = [
   "Perform one arm at a time on each set.",
   "Repetitions and load are per arm; complete both arms before resting.",
 ]
+
+# These records preserve existing FITBOD_CUSTOM_MAP routing, not independently
+# researched equivalence. Human Garmin labels are used only where present in
+# the packaged JSON; otherwise the enum is explicit and the caveat is retained.
+[[exercises]]
+key = "fitbod_barbell_bench_press"
+name = "Fitbod Barbell Bench Press"
+[exercises.providers.fitbod]
+name = "BENCH PRESS"
+aliases = ["BARBELL BENCH PRESS"]
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Barbell Bench Press"
+category = "BENCH_PRESS"
+enum = "BARBELL_BENCH_PRESS"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_face_pull"
+name = "Fitbod Face Pull"
+[exercises.providers.fitbod]
+name = "FACE PULL"
+aliases = ["CABLE FACE PULL"]
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Face Pull"
+category = "ROW"
+enum = "FACE_PULL"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum; overrides packaged generic category"]
+verification = "Enum is present in Garmin catalog; legacy category override preserved"
+
+[[exercises]]
+key = "fitbod_pull_up"
+name = "Fitbod Pull Up"
+[exercises.providers.fitbod]
+name = "PULL UP"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "PULL_UP"
+category = "PULL_UP"
+enum = "PULL_UP"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum; overrides packaged suspension category"]
+verification = "Explicit enum label; packaged Garmin enum has a different category"
+
+[[exercises]]
+key = "fitbod_deadlift"
+name = "Fitbod Deadlift"
+[exercises.providers.fitbod]
+name = "DEADLIFT"
+aliases = ["BARBELL DEADLIFT"]
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Barbell Deadlift"
+category = "DEADLIFT"
+enum = "BARBELL_DEADLIFT"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_barbell_hip_thrust"
+name = "Fitbod Barbell Hip Thrust"
+[exercises.providers.fitbod]
+name = "BARBELL HIP THRUST"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Barbell Hip Thrust with Bench"
+category = "HIP_RAISE"
+enum = "BARBELL_HIP_THRUST_WITH_BENCH"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_cable_crunch"
+name = "Fitbod Cable Crunch"
+[exercises.providers.fitbod]
+name = "CABLE CRUNCH"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Cable Crunch"
+category = "CRUNCH"
+enum = "CABLE_CRUNCH"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_dip"
+name = "Fitbod Dip"
+[exercises.providers.fitbod]
+name = "DIP"
+aliases = ["BODY-WEIGHT DIP"]
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Body Weight Dip"
+category = "TRICEPS_EXTENSION"
+enum = "BODY_WEIGHT_DIP"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_incline_dumbbell_curl"
+name = "Fitbod Incline Dumbbell Curl"
+[exercises.providers.fitbod]
+name = "INCLINE DUMBBELL CURL"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Incline Dumbbell Biceps Curl"
+category = "CURL"
+enum = "INCLINE_DUMBBELL_BICEPS_CURL"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_single_arm_preacher_curl"
+name = "Fitbod Single Arm Preacher Curl"
+[exercises.providers.fitbod]
+name = "SINGLE ARM PREACHER CURL"
+aliases = ["ONE-ARM PREACHER CURL"]
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "One Arm Preacher Curl"
+category = "CURL"
+enum = "ONE_ARM_PREACHER_CURL"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_dumbbell_fly"
+name = "Fitbod Dumbbell Fly"
+[exercises.providers.fitbod]
+name = "DUMBBELL FLY"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Dumbbell Flye"
+category = "FLYE"
+enum = "DUMBBELL_FLYE"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_dumbbell_bicep_curl"
+name = "Fitbod Dumbbell Bicep Curl"
+[exercises.providers.fitbod]
+name = "DUMBBELL BICEP CURL"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Dumbbell Biceps Curl"
+category = "CURL"
+enum = "DUMBBELL_BICEPS_CURL"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_dumbbell_hammer_curl"
+name = "Fitbod Dumbbell Hammer Curl"
+[exercises.providers.fitbod]
+name = "DUMBBELL HAMMER CURL"
+aliases = ["HAMMER CURLS"]
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Dumbbell Hammer Curl"
+category = "CURL"
+enum = "DUMBBELL_HAMMER_CURL"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_bicep_curl"
+name = "Fitbod Bicep Curl"
+[exercises.providers.fitbod]
+name = "BICEP CURL"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Dumbbell Biceps Curl"
+category = "CURL"
+enum = "DUMBBELL_BICEPS_CURL"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_tricep_extension"
+name = "Fitbod Tricep Extension"
+[exercises.providers.fitbod]
+name = "TRICEP EXTENSION"
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Triceps Pressdown"
+category = "TRICEPS_EXTENSION"
+enum = "TRICEPS_PRESSDOWN"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"
+
+[[exercises]]
+key = "fitbod_skullcrusher"
+name = "Fitbod Skullcrusher"
+[exercises.providers.fitbod]
+name = "SKULLCRUSHER"
+aliases = ["LYING EZ-BAR TRICEPS EXTENSION"]
+equivalence = "exact"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
+verification = "Existing application override; equivalence not independently re-verified"
+[exercises.providers.garmin]
+name = "Lying EZ Bar Triceps Extension"
+category = "TRICEPS_EXTENSION"
+enum = "LYING_EZ_BAR_TRICEPS_EXTENSION"
+mapping_policy = "legacy_override"
+provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
+verification = "Garmin catalog label verified; legacy override is authoritative"

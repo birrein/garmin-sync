@@ -3,6 +3,12 @@ from pathlib import Path
 
 import pytest
 
+import training_sync.garmin.planned_workouts as planned_module
+from training_sync.domain.exercise_catalog import (
+    ExerciseCatalog,
+    ExerciseIdentity,
+    ProviderBinding,
+)
 from training_sync.domain.planned_workout import planned_workout_from_dict
 from training_sync.garmin.planned_workouts import (
     ExerciseResolutionConflictError,
@@ -719,6 +725,150 @@ def test_explicit_substitute_exposes_original_and_catalog_identity():
     assert "Reverse Crunch on a Bench" in step["description"]
 
 
+def test_katana_uses_authorized_garmin_approximation_and_preserves_unilateral_cues():
+    plan = planned_workout_from_dict(strength_plan([
+        {
+            "name": "Katana",
+            "sets": [set_with_load(12, 7.5, "per_hand")] * 2,
+            "rest_between_sets": {"until": "time", "seconds": 90},
+            "rest_after_exercise": {"until": "time", "seconds": 90},
+        },
+    ]))
+
+    projection = project_planned_workout(plan)
+    active = active_steps(projection)
+
+    assert projection.resolutions[0].source == "authorized_approximation"
+    assert [(step["category"], step["exerciseName"]) for step in active] == [
+        ("TRICEPS_EXTENSION", "CABLE_OVERHEAD_TRICEPS_EXTENSION")
+    ] * 2
+    assert all("one arm at a time" in step["description"] for step in active)
+    assert all("per arm" in step["description"] and "both arms before resting" in step["description"] for step in active)
+    assert all("7.5 kg per hand" in step["description"] and "complete both sides" in step["description"] for step in active)
+    group = repeat_groups(projection)[0]
+    assert group["numberOfIterations"] == 2
+    assert group["skipLastRestStep"] is False
+    assert [step["endConditionValue"] for step in decode_workout_steps(projection.payload).steps if step["stepType"]["stepTypeKey"] == "rest"] == [90, 90]
+
+
+@pytest.mark.parametrize(
+    "source_name",
+    [
+        "Katana unilateral",
+        "Single-arm cable overhead triceps extension",
+        "Single Arm Overhead Cable Tricep Extension",
+        "Extensión de Tríceps a Una Mano por Encima de la Cabeza en Polea",
+    ],
+)
+def test_authorized_mapping_resolves_identity_and_source_provider_names(source_name):
+    plan = planned_workout_from_dict(strength_plan([
+        {
+            "name": source_name,
+            "sets": [set_with_load(12, 7.5, "per_hand")],
+            "rest_between_sets": None,
+            "rest_after_exercise": {"until": "time", "seconds": 90},
+        },
+    ]))
+
+    projection = project_planned_workout(plan)
+    step = active_steps(projection)[0]
+
+    assert step["category"] == "TRICEPS_EXTENSION"
+    assert step["exerciseName"] == "CABLE_OVERHEAD_TRICEPS_EXTENSION"
+    assert "one arm at a time" in step["description"]
+    assert "per arm" in step["description"]
+
+
+def test_explicit_same_garmin_choice_keeps_authorized_unilateral_instructions():
+    plan = planned_workout_from_dict(strength_plan([
+        {
+            "name": "Katana",
+            "garmin_name": "Cable Overhead Triceps Extension",
+            "sets": [set_with_load(12, 7.5, "per_hand")],
+            "rest_between_sets": None,
+            "rest_after_exercise": {"until": "time", "seconds": 90},
+        },
+    ]))
+
+    step = active_steps(project_planned_workout(plan))[0]
+
+    assert step["exerciseName"] == "CABLE_OVERHEAD_TRICEPS_EXTENSION"
+    assert "one arm at a time" in step["description"]
+    assert "both arms before resting" in step["description"]
+
+
+def test_generic_catalog_authorized_mapping_needs_no_exercise_key_special_case(monkeypatch):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            key="future_directional_alias",
+            name="Future Directional Exercise",
+            aliases=("Future alias",),
+            providers={
+                "fitbod": ProviderBinding("Fitbod Future Name", aliases=("Fitbod Alias",)),
+                "garmin": ProviderBinding(
+                    "Future Garmin Substitute",
+                    equivalence="approximate",
+                    category="ROW",
+                    enum="FUTURE_GARMIN_ENUM",
+                    mapping_policy="authorized_approximation",
+                    instructions=("Use the approved special cue.",),
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+    garmin_dict = {"FUTURE GARMIN SUBSTITUTE": {"category": "ROW", "name": "FUTURE_GARMIN_ENUM"}}
+    for source_name in ("Future Directional Exercise", "Fitbod Future Name", "Fitbod Alias"):
+        resolution = planned_module.resolve_garmin_exercise(source_name, garmin_dict=garmin_dict)
+        assert resolution.source == "authorized_approximation"
+        assert resolution.instructions == ("Use the approved special cue.",)
+
+
+def test_approximate_mapping_without_authorization_is_not_auto_resolved(monkeypatch):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            key="unapproved_approximation",
+            name="Unapproved Source",
+            providers={
+                "fitbod": ProviderBinding("Fitbod Unapproved"),
+                "garmin": ProviderBinding(
+                    "Unapproved Garmin Substitute",
+                    equivalence="approximate",
+                    category="ROW",
+                    enum="UNAPPROVED_ENUM",
+                    instructions=("Do not attach this without authorization.",),
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+
+    with pytest.raises(ExerciseResolutionError, match="no unambiguous Garmin mapping"):
+        planned_module.resolve_garmin_exercise(
+            "Fitbod Unapproved",
+            garmin_dict={"UNAPPROVED GARMIN SUBSTITUTE": {"category": "ROW", "name": "UNAPPROVED_ENUM"}},
+        )
+
+
+def test_generic_garmin_katana_label_does_not_reverse_infer_unilateral_identity():
+    plan = planned_workout_from_dict(strength_plan([
+        {
+            "name": "Cable Overhead Triceps Extension",
+            "sets": [set_with_load(12, 7.5, "per_hand")],
+            "rest_between_sets": None,
+            "rest_after_exercise": {"until": "time", "seconds": 90},
+        },
+    ]))
+
+    projection = project_planned_workout(plan)
+    step = active_steps(projection)[0]
+
+    assert projection.resolutions[0].source == "catalog"
+    assert step["exerciseName"] == "CABLE_OVERHEAD_TRICEPS_EXTENSION"
+    assert "one arm at a time" not in step["description"]
+    assert "both arms before resting" not in step["description"]
+
+
 def test_unresolved_exercise_is_rejected_instead_of_projecting_unknown():
     plan = planned_workout_from_dict(
         strength_plan(
@@ -799,6 +949,53 @@ def test_preview_renders_the_same_projected_step_sequence_and_load_basis():
     assert "Dumbbell Lateral Raise" in preview
     assert "12.5 kg per hand" in preview
     assert "both sides" in preview
+
+
+@pytest.mark.parametrize(
+    ("name", "category", "enum"),
+    [
+        ("FACE_PULL", "ROW", "FACE_PULL"),
+        ("PULL_UP", "PULL_UP", "PULL_UP"),
+    ],
+)
+def test_legacy_garmin_enum_spelling_keeps_custom_override_precedence(name, category, enum):
+    resolution = planned_module.resolve_garmin_exercise(name)
+
+    assert resolution.source == "existing_mapping"
+    assert resolution.mapping == {"category": category, "name": enum}
+
+
+def test_verified_exact_cross_provider_binding_routes_without_policy(monkeypatch):
+    catalog = ExerciseCatalog((
+        ExerciseIdentity(
+            key="verified_exact_cross_provider",
+            name="Verified Source Exercise",
+            aliases=("Verified Source Alias",),
+            providers={
+                "fitbod": ProviderBinding("Fitbod Verified Name", aliases=("Fitbod Verified Alias",)),
+                "garmin": ProviderBinding(
+                    "Verified Garmin Exercise",
+                    category="ROW",
+                    enum="VERIFIED_GARMIN_ENUM",
+                    verification="Exact cross-provider identity verified",
+                ),
+            },
+        ),
+    ))
+    monkeypatch.setattr(planned_module, "load_packaged_exercise_catalog", lambda: catalog)
+
+    for source_name in (
+        "Verified Source Exercise",
+        "Verified Source Alias",
+        "Fitbod Verified Name",
+        "Fitbod Verified Alias",
+    ):
+        resolution = planned_module.resolve_garmin_exercise(
+            source_name,
+            garmin_dict={"VERIFIED GARMIN EXERCISE": {"category": "ROW", "name": "VERIFIED_GARMIN_ENUM"}},
+        )
+        assert resolution.mapping == {"category": "ROW", "name": "VERIFIED_GARMIN_ENUM"}
+        assert resolution.instructions == ()
 
 
 def test_existing_mapping_precedes_conflicting_catalog_entry():

@@ -14,10 +14,10 @@ Delivery: ask-on-risk; forecast ~900–1500 authored changed lines, separate wor
 - S9: “Verificar la compatibilidad con pruebas relevantes y con casos de resolución exacta, alias, colisiones, sustituciones aproximadas, nombres desconocidos y precedencia explícita. Comprobar en particular la resolución de Katana y que se preserven sus instrucciones por lado.”
 
 ## Tasks
-- [x] T1 S2,S4,S6,S9 — inventory and characterize existing contracts, baseline tests; parent; commit: same unit as T2
-- [x] T2 S1,S2,S7,S9 — shared model and packaged TOML loader; worker + independent verifier; commit: this work unit
-- [ ] T3 S2–S4,S6–S7,S9 — integrate Garmin and migrate verified legacy mappings, preserve planned and completed flows; route pending; commit: pending
-- [ ] T4 S1–S4,S6,S8–S9 — integrate WxR, preserve local overrides and remote resolution safeguards; route pending; commit: pending
+- [x] T1 S2,S4,S6,S9 — inventory and characterize existing contracts, baseline tests; parent; commit: 4a1de6c
+- [x] T2 S1,S2,S7,S9 — shared model and packaged TOML loader; worker + independent verifier; commit: 4a1de6c
+- [ ] T3 S2–S4,S6–S7,S9 — integrate Garmin and migrate verified legacy mappings, preserve planned and completed flows; worker, independent static recheck PASS, parent suite PASS, independent runtime unavailable; commit: this work unit
+- [ ] T4 S1–S4,S6,S8–S9 — integrate WxR, preserve local overrides and remote resolution safeguards; worker, independent static recheck PASS, parent suite PASS, independent runtime unavailable; commit: pending
 - [ ] T5 S3,S5–S6 — update skills, documentation and migration inventory; route pending; commit: pending
 - [ ] T6 S5,S8–S9 — external verification and profile, package smoke and full tests; parent; commit: pending
 
@@ -28,3 +28,4 @@ Delivery: ask-on-risk; forecast ~900–1500 authored changed lines, separate wor
 - L4: Approved TOML design and incremental implementation; branch created from existing feature/training-skills. No changes to history, local identifiers or remote services without appropriate verification and authorization. Proposal file explicitly excluded from commits.
 - L5: Exploration evidence (read-only): existing neutral model lacks provider alias indexing and returns first reverse binding; legacy Garmin import and planned publication differ in unknown handling; WxR CLI uses existing mapping, validates remote IDs and local precedence; WxR serializer only preserves WxR data. Skills include both exact mappings and conditional substitutes. Review risk item 3 for shared resolution contracts; item 1 for any local persistent edits, item 5 for distribution changes.
 - L6: Existing `FITBOD_CUSTOM_MAP` has 22 legacy aliases; planned precedence explicit Garmin name > custom > normalized exact Garmin lookup; completed import custom > exact uppercase Garmin lookup > UNKNOWN + warning. WxR local alias before remote names, validation against remote catalog; similarity only suggestions; local write operations retain backup/perms. Skill confirmed mappings include Skullcrusher, Rear Delt Raise, Hip Thrust, Tuck Dragon Flag; the latter is Garmin-only substitution with required activity description. Weaker defaults retain their status, not automatically confirmed. `.venv/bin/python -m pytest -q`: 489 passed (3.46s).
+- L7: T2 commit `4a1de6c` (380 authored lines); independent verification passed after malformed-schema corrections. RED observed; 25 focused and 508 full, 46 independent focused; legacy WxR differential identical. High risk item 3; RDD closed native approved, lineage `review-ba4cbd1641f3a011`; burn acknowledged. Slice boundary b8bce6f..4a1de6c. Nonblocking subsequent work: R2-001/R3-001 require explicit equivalence or reject unknown fields; R2-002 contextual error; R3-002 add reverse-ID ambiguity regression tests; R3-003 assert exact Katana instructions. These are later work, not a correction to the approved candidate.

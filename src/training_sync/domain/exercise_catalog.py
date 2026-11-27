@@ -34,11 +34,20 @@ class ProviderBinding:
     verification: str | None = None
     category: str | None = None
     enum: str | None = None
+    mapping_policy: Literal["legacy_override", "authorized_approximation"] | None = None
     instructions: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if self.equivalence not in {"exact", "approximate"}:
             raise ValueError("equivalence must be 'exact' or 'approximate'")
+        if self.mapping_policy not in {None, "legacy_override", "authorized_approximation"}:
+            raise ValueError(
+                "mapping_policy must be 'legacy_override' or 'authorized_approximation'"
+            )
+        if self.mapping_policy is not None and (self.category is None or self.enum is None):
+            raise ValueError("mapping_policy requires Garmin category and enum")
+        if self.mapping_policy == "authorized_approximation" and self.equivalence != "approximate":
+            raise ValueError("authorized_approximation requires approximate equivalence")
 
 
 @dataclass(frozen=True)
@@ -178,6 +187,16 @@ def _exercise_from_data(data: dict[str, object]) -> ExerciseIdentity:
         equivalence = binding.get("equivalence", "exact")
         if not isinstance(equivalence, str) or equivalence not in {"exact", "approximate"}:
             raise ValueError("equivalence must be 'exact' or 'approximate'")
+        mapping_policy = binding.get("mapping_policy")
+        if mapping_policy is not None and (
+            not isinstance(mapping_policy, str)
+            or mapping_policy not in {"legacy_override", "authorized_approximation"}
+        ):
+            raise ValueError(
+                "mapping_policy must be 'legacy_override' or 'authorized_approximation'"
+            )
+        if mapping_policy is not None and provider_name != "garmin":
+            raise ValueError("mapping_policy is only supported for Garmin bindings")
         providers[provider_name] = ProviderBinding(
             name=binding_name,
             remote_id=remote_id,
@@ -188,6 +207,7 @@ def _exercise_from_data(data: dict[str, object]) -> ExerciseIdentity:
             verification=_optional_string(binding, "verification", binding_context),
             category=_optional_string(binding, "category", binding_context),
             enum=_optional_string(binding, "enum", binding_context),
+            mapping_policy=mapping_policy,
             instructions=_string_array(binding, "instructions", binding_context),
         )
 

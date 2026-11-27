@@ -5,41 +5,68 @@ import json
 import logging
 import os
 
+from training_sync.domain.exercise_catalog import load_packaged_exercise_catalog
+
 logger = logging.getLogger(__name__)
 
-FITBOD_CUSTOM_MAP = {
-    "BENCH PRESS": {"category": "BENCH_PRESS", "name": "BARBELL_BENCH_PRESS"},
-    "BARBELL BENCH PRESS": {"category": "BENCH_PRESS", "name": "BARBELL_BENCH_PRESS"},
-    "FACE PULL": {"category": "ROW", "name": "FACE_PULL"},
-    "CABLE FACE PULL": {"category": "ROW", "name": "FACE_PULL"},
-    # Fitbod's generic pull-up is a standard bodyweight pull-up, not a
-    # suspension-trainer variant (TRX/rings).  Override the catalog entry,
-    # which historically classified this name as SUSPENSION.
-    "PULL UP": {"category": "PULL_UP", "name": "PULL_UP"},
-    "DEADLIFT": {"category": "DEADLIFT", "name": "BARBELL_DEADLIFT"},
-    "BARBELL DEADLIFT": {"category": "DEADLIFT", "name": "BARBELL_DEADLIFT"},
-    "BARBELL HIP THRUST": {
-        "category": "HIP_RAISE",
-        "name": "BARBELL_HIP_THRUST_WITH_BENCH",
-    },
-    "CABLE CRUNCH": {"category": "CRUNCH", "name": "CABLE_CRUNCH"},
-    "DIP": {"category": "TRICEPS_EXTENSION", "name": "BODY_WEIGHT_DIP"},
-    "BODY-WEIGHT DIP": {"category": "TRICEPS_EXTENSION", "name": "BODY_WEIGHT_DIP"},
-    "INCLINE DUMBBELL CURL": {"category": "CURL", "name": "INCLINE_DUMBBELL_BICEPS_CURL"},
-    "SINGLE ARM PREACHER CURL": {"category": "CURL", "name": "ONE_ARM_PREACHER_CURL"},
-    "ONE-ARM PREACHER CURL": {"category": "CURL", "name": "ONE_ARM_PREACHER_CURL"},
-    "DUMBBELL FLY": {"category": "FLYE", "name": "DUMBBELL_FLYE"},
-    "DUMBBELL BICEP CURL": {"category": "CURL", "name": "DUMBBELL_BICEPS_CURL"},
-    "DUMBBELL HAMMER CURL": {"category": "CURL", "name": "DUMBBELL_HAMMER_CURL"},
-    "HAMMER CURLS": {"category": "CURL", "name": "DUMBBELL_HAMMER_CURL"},
-    "BICEP CURL": {"category": "CURL", "name": "DUMBBELL_BICEPS_CURL"},
-    "TRICEP EXTENSION": {"category": "TRICEPS_EXTENSION", "name": "TRICEPS_PRESSDOWN"},
-    "SKULLCRUSHER": {"category": "TRICEPS_EXTENSION", "name": "LYING_EZ_BAR_TRICEPS_EXTENSION"},
-    "LYING EZ-BAR TRICEPS EXTENSION": {
-        "category": "TRICEPS_EXTENSION",
-        "name": "LYING_EZ_BAR_TRICEPS_EXTENSION",
-    },
-}
+
+def _routed_fitbod_map(policy: str) -> dict[str, dict[str, str]]:
+    """Derive exact uppercase Fitbod routing from directional Garmin bindings."""
+    result: dict[str, dict[str, str]] = {}
+    for exercise in load_packaged_exercise_catalog().exercises:
+        fitbod = exercise.providers.get("fitbod")
+        garmin = exercise.providers.get("garmin")
+        if (
+            fitbod is None
+            or garmin is None
+            or garmin.mapping_policy != policy
+            or garmin.category is None
+            or garmin.enum is None
+        ):
+            continue
+        mapping = {"category": garmin.category, "name": garmin.enum}
+        for alias in (fitbod.name, *fitbod.aliases):
+            key = alias.upper()
+            previous = result.get(key)
+            if previous is not None and previous != mapping:
+                raise ValueError(f"Conflicting Garmin mapping for Fitbod name {key!r}")
+            result[key] = dict(mapping)
+    return result
+
+
+def _catalog_import_mapping(name_upper: str) -> dict[str, str] | None:
+    """Resolve source/global import names through an authorized Garmin route."""
+    matches: list[dict[str, str]] = []
+    for exercise in load_packaged_exercise_catalog().exercises:
+        garmin = exercise.providers.get("garmin")
+        fitbod = exercise.providers.get("fitbod")
+        if garmin is None or garmin.category is None or garmin.enum is None:
+            continue
+        authorized = garmin.mapping_policy == "authorized_approximation"
+        verified_exact = (
+            garmin.mapping_policy is None
+            and garmin.equivalence == "exact"
+            and bool(garmin.verification)
+            and fitbod is not None
+            and fitbod.equivalence == "exact"
+        )
+        if not authorized and not verified_exact:
+            continue
+        names = [exercise.name, *exercise.aliases]
+        if fitbod is not None and (authorized or fitbod.equivalence == "exact"):
+            names.extend((fitbod.name, *fitbod.aliases))
+        if name_upper not in {name.upper() for name in names}:
+            continue
+        matches.append({"category": garmin.category, "name": garmin.enum})
+
+    identities = {(mapping["category"], mapping["name"]) for mapping in matches}
+    if len(identities) > 1:
+        raise ValueError(f"Conflicting exact Garmin import routes for {name_upper!r}")
+    return matches[0] if matches else None
+
+
+# Public compatibility export; the TOML catalog is the sole source of truth.
+FITBOD_CUSTOM_MAP = _routed_fitbod_map("legacy_override")
 
 DEFAULT_PROBABILITY = 100.0
 
@@ -76,6 +103,8 @@ def get_mapping(fitbod_name: str, garmin_dict: dict) -> dict:
     name_upper = fitbod_name.upper()
     if name_upper in FITBOD_CUSTOM_MAP:
         mapping = dict(FITBOD_CUSTOM_MAP[name_upper])
+    elif (catalog_mapping := _catalog_import_mapping(name_upper)) is not None:
+        mapping = catalog_mapping
     elif name_upper in garmin_dict:
         mapping = dict(garmin_dict[name_upper])
     else:

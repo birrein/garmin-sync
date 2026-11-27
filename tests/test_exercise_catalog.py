@@ -102,6 +102,7 @@ def test_packaged_catalog_contains_verified_katana_mapping():
     ) == katana
     garmin = katana.providers["garmin"]
     assert garmin.equivalence == "approximate"
+    assert garmin.mapping_policy == "authorized_approximation"
     assert garmin.category == "TRICEPS_EXTENSION"
     assert garmin.enum == "CABLE_OVERHEAD_TRICEPS_EXTENSION"
     assert garmin.instructions
@@ -116,6 +117,18 @@ def test_catalog_rejects_duplicate_stable_keys_even_with_distinct_names():
                 ExerciseIdentity("same_key", "Second name"),
             )
         )
+
+
+def test_mapping_policy_is_explicit_and_rejects_unknown_values(tmp_path):
+    path = tmp_path / "catalog.toml"
+    path.write_text(
+        '[[exercises]]\nkey = "x"\nname = "X"\n'
+        '[exercises.providers.garmin]\nname = "X"\nmapping_policy = "guess"\n',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="mapping_policy must be"):
+        load_shared_exercise_catalog(path)
 
 
 def test_shared_catalog_rejects_invalid_equivalence_from_toml(tmp_path):
