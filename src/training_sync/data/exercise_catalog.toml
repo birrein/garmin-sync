@@ -32,6 +32,8 @@ instructions = [
 [[exercises]]
 key = "fitbod_barbell_bench_press"
 name = "Fitbod Barbell Bench Press"
+aliases = ["Barbell Bench Press"]
+provenance = ["Existing skill workflow default; legacy mapping retained"]
 [exercises.providers.fitbod]
 name = "BENCH PRESS"
 aliases = ["BARBELL BENCH PRESS"]
@@ -66,6 +68,8 @@ verification = "Enum is present in Garmin catalog; legacy category override pres
 [[exercises]]
 key = "fitbod_pull_up"
 name = "Fitbod Pull Up"
+aliases = ["Pull Up"]
+provenance = ["Existing skill workflow default; legacy mapping retained"]
 [exercises.providers.fitbod]
 name = "PULL UP"
 equivalence = "exact"
@@ -99,6 +103,8 @@ verification = "Garmin catalog label verified; legacy override is authoritative"
 [[exercises]]
 key = "fitbod_barbell_hip_thrust"
 name = "Fitbod Barbell Hip Thrust"
+aliases = ["Barbell Hip Thrust"]
+provenance = ["User-confirmed skill mapping; existing route retained"]
 [exercises.providers.fitbod]
 name = "BARBELL HIP THRUST"
 equivalence = "exact"
@@ -110,7 +116,7 @@ category = "HIP_RAISE"
 enum = "BARBELL_HIP_THRUST_WITH_BENCH"
 mapping_policy = "legacy_override"
 provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
-verification = "Garmin catalog label verified; legacy override is authoritative"
+verification = "user-confirmed"
 
 [[exercises]]
 key = "fitbod_cable_crunch"
@@ -131,6 +137,8 @@ verification = "Garmin catalog label verified; legacy override is authoritative"
 [[exercises]]
 key = "fitbod_dip"
 name = "Fitbod Dip"
+aliases = ["Dip"]
+provenance = ["Existing skill workflow default; legacy mapping retained"]
 [exercises.providers.fitbod]
 name = "DIP"
 aliases = ["BODY-WEIGHT DIP"]
@@ -148,6 +156,8 @@ verification = "Garmin catalog label verified; legacy override is authoritative"
 [[exercises]]
 key = "fitbod_incline_dumbbell_curl"
 name = "Fitbod Incline Dumbbell Curl"
+aliases = ["Incline Dumbbell Curl"]
+provenance = ["Existing skill workflow default; legacy mapping retained"]
 [exercises.providers.fitbod]
 name = "INCLINE DUMBBELL CURL"
 equivalence = "exact"
@@ -181,6 +191,8 @@ verification = "Garmin catalog label verified; legacy override is authoritative"
 [[exercises]]
 key = "fitbod_dumbbell_fly"
 name = "Fitbod Dumbbell Fly"
+aliases = ["Dumbbell Fly"]
+provenance = ["Existing skill workflow default; legacy mapping retained"]
 [exercises.providers.fitbod]
 name = "DUMBBELL FLY"
 equivalence = "exact"
@@ -197,6 +209,8 @@ verification = "Garmin catalog label verified; legacy override is authoritative"
 [[exercises]]
 key = "fitbod_dumbbell_bicep_curl"
 name = "Fitbod Dumbbell Bicep Curl"
+aliases = ["Dumbbell Bicep Curl"]
+provenance = ["Existing skill workflow default; legacy mapping retained"]
 [exercises.providers.fitbod]
 name = "DUMBBELL BICEP CURL"
 equivalence = "exact"
@@ -266,12 +280,123 @@ name = "Fitbod Skullcrusher"
 name = "SKULLCRUSHER"
 aliases = ["LYING EZ-BAR TRICEPS EXTENSION"]
 equivalence = "exact"
-provenance = ["Legacy FITBOD_CUSTOM_MAP override in Garmin exercise_mapping.py"]
-verification = "Existing application override; equivalence not independently re-verified"
+provenance = ["Legacy FITBOD_CUSTOM_MAP override", "Confirmed skill equivalence"]
+verification = "Skill mapping confirmed; Garmin enum verified in packaged catalog"
 [exercises.providers.garmin]
-name = "Lying EZ Bar Triceps Extension"
+name = "Lying EZ-Bar Triceps Extension"
 category = "TRICEPS_EXTENSION"
 enum = "LYING_EZ_BAR_TRICEPS_EXTENSION"
 mapping_policy = "legacy_override"
 provenance = ["Legacy FITBOD_CUSTOM_MAP category/enum"]
-verification = "Garmin catalog label verified; legacy override is authoritative"
+verification = "Garmin enum and packaged display name verified; existing route retained"
+
+[[exercises]]
+key = "dumbbell_rear_delt_raise"
+name = "Dumbbell Rear Delt Raise"
+aliases = ["Rear Delt Raise"]
+provenance = ["Confirmed skill mapping; Garmin exercise picker equivalence"]
+verification = "User-confirmed workflow choice; Garmin movement is an approximation"
+[exercises.providers.fitbod]
+name = "Dumbbell Rear Delt Raise"
+equivalence = "exact"
+provenance = ["Skill mapping reference"]
+verification = "Source exercise name recorded from the skill"
+[exercises.providers.garmin]
+name = "Bent Over Lateral Raise"
+category = "LATERAL_RAISE"
+enum = "BENT_OVER_LATERAL_RAISE"
+equivalence = "approximate"
+provenance = ["Packaged Garmin exercise catalog", "Confirmed skill mapping"]
+verification = "User-confirmed workflow choice; no automatic program routing"
+
+[[exercises]]
+key = "tuck_dragon_flag"
+name = "Tuck Dragon Flag"
+provenance = ["Confirmed skill mapping; Garmin exercise picker equivalence"]
+verification = "User-confirmed workflow choice; Garmin movement is an approximation"
+[exercises.providers.garmin]
+name = "Reverse Crunch on a Bench"
+category = "CRUNCH"
+enum = "REVERSE_CRUNCH_ON_A_BENCH"
+equivalence = "approximate"
+provenance = ["Packaged Garmin exercise catalog", "Confirmed skill mapping"]
+verification = "User-confirmed workflow choice; no automatic program routing"
+
+# Workflow-only defaults retained from the skill. These are not independent
+# confirmations and intentionally carry no automatic Garmin routing policy.
+[[exercises]]
+key = "workflow_back_squat"
+name = "Back Squat"
+[exercises.providers.garmin]
+name = "Barbell Back Squat"
+category = "SQUAT"
+enum = "BARBELL_BACK_SQUAT"
+equivalence = "approximate"
+provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
+verification = "unverified"
+
+[[exercises]]
+key = "workflow_standing_barbell_calf_raise"
+name = "Standing Barbell Calf Raise"
+[exercises.providers.garmin]
+name = "Standing Barbell Calf Raise"
+category = "CALF_RAISE"
+enum = "STANDING_BARBELL_CALF_RAISE"
+equivalence = "exact"
+provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
+verification = "unverified"
+
+[[exercises]]
+key = "workflow_hanging_leg_raise"
+name = "Hanging Leg Raise"
+[exercises.providers.garmin]
+name = "Hanging Leg Raise"
+category = "LEG_RAISE"
+enum = "HANGING_LEG_RAISE"
+equivalence = "exact"
+provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
+verification = "unverified"
+
+[[exercises]]
+key = "workflow_hanging_knee_raise"
+name = "Hanging Knee Raise"
+[exercises.providers.garmin]
+name = "Hanging Knee Raise"
+category = "LEG_RAISE"
+enum = "HANGING_KNEE_RAISE"
+equivalence = "exact"
+provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
+verification = "unverified"
+
+[[exercises]]
+key = "workflow_barbell_incline_bench_press"
+name = "Barbell Incline Bench Press"
+[exercises.providers.garmin]
+name = "Incline Barbell Bench Press"
+category = "BENCH_PRESS"
+enum = "INCLINE_BARBELL_BENCH_PRESS"
+equivalence = "exact"
+provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
+verification = "unverified"
+
+[[exercises]]
+key = "workflow_bent_over_barbell_row"
+name = "Bent Over Barbell Row"
+[exercises.providers.garmin]
+name = "Barbell Row"
+category = "ROW"
+enum = "BARBELL_ROW"
+equivalence = "approximate"
+provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
+verification = "unverified"
+
+[[exercises]]
+key = "workflow_dumbbell_bulgarian_split_squat"
+name = "Dumbbell Bulgarian Split Squat"
+[exercises.providers.garmin]
+name = "Dumbbell Bulgarian Split Squat"
+category = "LUNGE"
+enum = "DUMBBELL_BULGARIAN_SPLIT_SQUAT"
+equivalence = "exact"
+provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
+verification = "unverified"

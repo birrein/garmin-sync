@@ -46,7 +46,7 @@ def _catalog_import_mapping(name_upper: str) -> dict[str, str] | None:
         verified_exact = (
             garmin.mapping_policy is None
             and garmin.equivalence == "exact"
-            and bool(garmin.verification)
+            and garmin.verification in {"verified", "user-confirmed"}
             and fitbod is not None
             and fitbod.equivalence == "exact"
         )

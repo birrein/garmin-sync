@@ -13,7 +13,11 @@ from training_sync.domain.strength_workout import (
     StrengthWorkout,
 )
 from training_sync.garmin.activity import decode_activity
-from training_sync.garmin.exercise_mapping import FITBOD_CUSTOM_MAP, get_mapping
+from training_sync.garmin.exercise_mapping import (
+    FITBOD_CUSTOM_MAP,
+    get_mapping,
+    load_garmin_dict,
+)
 from training_sync.garmin.payloads import build_exercise_sets_payload
 
 
@@ -31,7 +35,7 @@ def test_verified_exact_fitbod_binding_maps_completed_import_without_legacy_poli
                     "Verified Garmin Exercise",
                     category="ROW",
                     enum="VERIFIED_GARMIN_ENUM",
-                    verification="Exact Garmin equivalence verified",
+                    verification="verified",
                 ),
             },
         ),
@@ -250,6 +254,71 @@ def test_completed_import_payload_maps_katana_identity_without_unsupported_cue_f
     ]
     assert "instructions" not in payload[0]["exercises"][0]
     assert payload[0]["setType"] == "ACTIVE"
+
+
+def test_skill_only_and_weaker_catalog_suggestions_do_not_change_import_routing():
+    unknown_routes = (
+        "Tuck Dragon Flag",
+        "Dumbbell Rear Delt Raise",
+        "Back Squat",
+        "Standing Barbell Calf Raise",
+        "Hanging Leg Raise",
+        "Hanging Knee Raise",
+        "Barbell Incline Bench Press",
+        "Bent Over Barbell Row",
+        "Dumbbell Bulgarian Split Squat",
+    )
+    for name in unknown_routes:
+        assert get_mapping(name, {})["category"] == "UNKNOWN"
+
+    preserved_routes = {
+        "Pull Up": ("PULL_UP", "PULL_UP"),
+        "Dip": ("TRICEPS_EXTENSION", "BODY_WEIGHT_DIP"),
+        "Barbell Bench Press": ("BENCH_PRESS", "BARBELL_BENCH_PRESS"),
+        "Incline Dumbbell Curl": ("CURL", "INCLINE_DUMBBELL_BICEPS_CURL"),
+        "Dumbbell Fly": ("FLYE", "DUMBBELL_FLYE"),
+        "Dumbbell Bicep Curl": ("CURL", "DUMBBELL_BICEPS_CURL"),
+    }
+    for name, (category, enum) in preserved_routes.items():
+        assert get_mapping(name, {})["category"] == category
+        assert get_mapping(name, {})["name"] == enum
+
+
+def test_nonlegacy_workflow_labels_are_safe_completed_import_inputs():
+    garmin = load_garmin_dict()
+    catalog = load_packaged_exercise_catalog()
+    for exercise in catalog.exercises:
+        binding = exercise.providers.get("garmin")
+        if binding is not None and binding.mapping_policy is None:
+            mapping = get_mapping(binding.name, garmin)
+            assert (mapping["category"], mapping["name"]) == (binding.category, binding.enum), binding.name
+    assert get_mapping("Pull Up", garmin)["category"] == "PULL_UP"
+
+
+def test_migrated_skill_targets_exist_in_packaged_garmin_catalog():
+    garmin = load_garmin_dict()
+    catalog = load_packaged_exercise_catalog()
+    for source_name in (
+        "Dumbbell Rear Delt Raise",
+        "Tuck Dragon Flag",
+        "Back Squat",
+        "Standing Barbell Calf Raise",
+        "Hanging Leg Raise",
+        "Hanging Knee Raise",
+        "Dip",
+        "Barbell Bench Press",
+        "Barbell Incline Bench Press",
+        "Bent Over Barbell Row",
+        "Incline Dumbbell Curl",
+        "Dumbbell Fly",
+        "Dumbbell Bicep Curl",
+        "Dumbbell Bulgarian Split Squat",
+    ):
+        binding = catalog.resolve(source_name).providers["garmin"]
+        assert garmin[binding.enum]["category"] == binding.category
+    # The explicit legacy Pull Up override intentionally differs from Garmin's
+    # generic suspension entry; confirm it was not duplicated by the migration.
+    assert catalog.resolve("Pull Up").providers["garmin"].category == "PULL_UP"
 
 
 def test_unknown_import_keeps_unknown_warning_and_exact_uppercase_fallback(caplog):

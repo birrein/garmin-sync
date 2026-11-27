@@ -109,6 +109,48 @@ def test_packaged_catalog_contains_verified_katana_mapping():
     assert katana.execution_condition
 
 
+def test_packaged_catalog_migrates_skill_equivalences_without_weak_route_changes():
+    catalog = load_packaged_exercise_catalog()
+
+    skullcrusher = catalog.resolve_provider_name("fitbod", "Skullcrusher")
+    assert skullcrusher.key == "fitbod_skullcrusher"
+    assert skullcrusher.providers["garmin"].enum == "LYING_EZ_BAR_TRICEPS_EXTENSION"
+
+    expected_suggestions = {
+        "Back Squat": ("BARBELL_BACK_SQUAT", "approximate"),
+        "Standing Barbell Calf Raise": ("STANDING_BARBELL_CALF_RAISE", "exact"),
+        "Hanging Leg Raise": ("HANGING_LEG_RAISE", "exact"),
+        "Hanging Knee Raise": ("HANGING_KNEE_RAISE", "exact"),
+        "Barbell Incline Bench Press": ("INCLINE_BARBELL_BENCH_PRESS", "exact"),
+        "Bent Over Barbell Row": ("BARBELL_ROW", "approximate"),
+        "Dumbbell Bulgarian Split Squat": ("DUMBBELL_BULGARIAN_SPLIT_SQUAT", "exact"),
+    }
+    for source_name, (target_enum, equivalence) in expected_suggestions.items():
+        exercise = catalog.resolve(source_name)
+        binding = exercise.providers["garmin"]
+        assert binding.enum == target_enum
+        assert binding.equivalence == equivalence
+        assert binding.mapping_policy is None
+        assert binding.verification == "unverified"
+        assert "Existing skill workflow default" in binding.provenance
+
+    for source_name in (
+        "Pull Up", "Dip", "Barbell Bench Press", "Incline Dumbbell Curl",
+        "Dumbbell Fly", "Dumbbell Bicep Curl",
+    ):
+        identity = catalog.resolve(source_name)
+        assert identity == catalog.resolve_provider_name("fitbod", source_name)
+        assert identity.providers["garmin"].mapping_policy == "legacy_override"
+    assert catalog.resolve("Pull Up").providers["garmin"].category == "PULL_UP"
+
+    for source_name in ("Tuck Dragon Flag", "Dumbbell Rear Delt Raise"):
+        exercise = catalog.resolve(source_name)
+        binding = exercise.providers["garmin"]
+        assert binding.equivalence == "approximate"
+        assert binding.mapping_policy is None
+        assert binding.enum is not None
+
+
 def test_catalog_rejects_duplicate_stable_keys_even_with_distinct_names():
     with pytest.raises(ValueError, match="Duplicate exercise key 'same_key'"):
         ExerciseCatalog(

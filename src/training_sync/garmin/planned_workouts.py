@@ -871,6 +871,7 @@ def _resolve_exact_catalog_mapping(
         if (binding := exercise.providers.get("garmin"))
         and binding.equivalence == "exact"
         and binding.mapping_policy is None
+        and binding.verification in {"verified", "user-confirmed"}
         and binding.category is not None
         and binding.enum is not None
     ]

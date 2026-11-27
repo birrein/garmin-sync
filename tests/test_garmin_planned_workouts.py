@@ -850,6 +850,18 @@ def test_approximate_mapping_without_authorization_is_not_auto_resolved(monkeypa
         )
 
 
+@pytest.mark.parametrize("name", ["Tuck Dragon Flag", "Dumbbell Rear Delt Raise"])
+def test_approximate_skill_only_substitutions_are_not_automatically_routed(name):
+    with pytest.raises(ExerciseResolutionError):
+        planned_module.resolve_garmin_exercise(name)
+
+
+@pytest.mark.parametrize("name", ["Standing Barbell Calf Raise", "Barbell Incline Bench Press"])
+def test_unverified_exact_workflow_suggestions_do_not_create_automatic_routes(name):
+    with pytest.raises(ExerciseResolutionError, match="no unambiguous Garmin mapping"):
+        planned_module.resolve_garmin_exercise(name, garmin_dict={})
+
+
 def test_generic_garmin_katana_label_does_not_reverse_infer_unilateral_identity():
     plan = planned_workout_from_dict(strength_plan([
         {
@@ -977,7 +989,7 @@ def test_verified_exact_cross_provider_binding_routes_without_policy(monkeypatch
                     "Verified Garmin Exercise",
                     category="ROW",
                     enum="VERIFIED_GARMIN_ENUM",
-                    verification="Exact cross-provider identity verified",
+                    verification="verified",
                 ),
             },
         ),

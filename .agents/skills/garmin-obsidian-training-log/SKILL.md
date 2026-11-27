@@ -101,7 +101,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 5. For Fitbod strength imports, update Garmin first.
    Extract the workout from the screenshots.
    Capture exercise names, set counts, reps, load, and whether the exercise is bodyweight.
-   Read [references/garmin-exercise-mapping.md](references/garmin-exercise-mapping.md) before choosing Garmin exercise names.
+   Read [references/garmin-exercise-mapping.md](references/garmin-exercise-mapping.md) and the packaged shared catalog `src/training_sync/data/exercise_catalog.toml` before choosing Garmin exercise names. The catalog is the shared source for provider identities, evidence, and automatic-routing policy; keep local Weight x Reps IDs in local configuration only.
    Build a JSON payload with this shape:
 
    ```json
@@ -119,7 +119,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
    }
    ```
 
-   Use Garmin-normalized exercise names when a mapping is known, especially for confirmed aliases such as `Skullcrusher` -> `Lying EZ Bar Triceps Extension` and `Dumbbell Rear Delt Raise` -> `Bent Over Lateral Raise`. Use `weight: 0` for bodyweight sets.
+   Use the shared catalog and mapping reference for provider names, evidence, and policy. Use `weight: 0` for bodyweight sets. Approximate workflow choices (including Rear Delt Raise and Tuck Dragon Flag) do not authorize automatic program routing; preserve the actual exercise name in the daily note and Weight x Reps.
 
    Save the payload as a JSON file, then import it with the local CLI:
 
@@ -130,12 +130,17 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
    The script updates the Garmin activity title whenever the payload has `title`, then replaces the exercise-set table with ACTIVE/REST rows derived from the payload.
 
    After pushing, verify by reading the same activity back from Garmin through the script/API. Confirm the saved title, active set count, exercise names, reps, and weights. Open `https://connect.garmin.com/modern/activity/<activityId>` in Chrome when the user wants to visually inspect the workout or when API verification is insufficient.
-   Apply any required Garmin activity descriptions documented in
+   The completed-import payload cannot carry per-set cues. For Katana, add the
+   unilateral per-arm execution cue as the Garmin activity description after
+   import, then read the same activity back and verify the exact description.
+   Apply other required descriptions documented in
    [references/garmin-exercise-mapping.md](references/garmin-exercise-mapping.md),
-   then read the same activity back and verify the exact description.
+   then read the same activity back and verify their exact text too. Preserve
+   the actual exercise name in the daily note and Weight x Reps; never infer a
+   Weight x Reps binding from a Garmin mapping.
 
 6. Build the daily note block.
-   For strength, read [references/weightxreps-format.md](references/weightxreps-format.md) and use the Garmin-normalized exercise names unless the user asks otherwise.
+   For strength, read [references/weightxreps-format.md](references/weightxreps-format.md). Use Garmin-normalized names for exact mappings if consistent with verified Weight x Reps resolution; for approximate Garmin substitutions, retain the actual exercise name unless the user explicitly chooses otherwise.
    For running, prefer this shape:
 
    ```text
@@ -259,10 +264,11 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 
 ## Garmin Mapping Rules
 
+- Consult `src/training_sync/data/exercise_catalog.toml` as the shared source for verified provider equivalences, aliases, conditions, and mapping policy; personal IDs remain in local configuration.
 - Confirmed mappings take precedence over broad similarity.
 - If Garmin exposes multiple plausible exercises, choose the closest movement pattern and equipment match.
 - Prefer the Garmin name already used in prior daily notes when it is clearly the same exercise.
-- Do not silently force uncertain mappings for niche movements.
+- Do not silently force uncertain mappings for niche movements. Approximate or workflow-only catalog suggestions are not automatic program routes unless their policy explicitly authorizes it.
 - When blocked by ambiguity, ask only about that specific exercise, not the whole workout.
 
 ## References
