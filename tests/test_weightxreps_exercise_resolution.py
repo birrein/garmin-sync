@@ -1,5 +1,11 @@
 import pytest
 
+from training_sync.domain.exercise_catalog import (
+    ExerciseCatalog,
+    ExerciseIdentity,
+    ProviderBinding,
+)
+from training_sync.weightxreps import exercise_resolution
 from training_sync.weightxreps.exercise_mapping import (
     DuplicateExerciseAliasError,
     ExerciseMapping,
@@ -144,6 +150,390 @@ def test_resolve_exercise_ids_raises_structured_payload_for_unknown_name():
             "existing candidate, create it as a new Weight x Reps exercise, or skip this sync?"
         ),
     }
+
+
+def test_exact_shared_weightxreps_binding_resolves_provider_alias(monkeypatch):
+    catalog = ExerciseCatalog(
+        exercises=(
+            ExerciseIdentity(
+                key="fixture_lift",
+                name="Fixture Lift",
+                providers={
+                    "weightxreps": ProviderBinding(
+                        name="Remote Fixture Lift",
+                        aliases=("Fixture WxR Alias",),
+                        verification="verified",
+                    )
+                },
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        exercise_resolution,
+        "load_packaged_exercise_catalog",
+        lambda: catalog,
+        raising=False,
+    )
+
+    resolved = resolve_exercise_ids(
+        date="2026-06-20",
+        exercise_names=["Fixture WxR Alias"],
+        local_mappings=[],
+        remote_exercise_ids={"Remote Fixture Lift": 77},
+    )
+
+    assert resolved == {"Fixture WxR Alias": 77}
+
+
+def test_local_mapping_precedes_shared_weightxreps_binding(monkeypatch):
+    catalog = ExerciseCatalog(
+        exercises=(
+            ExerciseIdentity(
+                key="fixture_lift",
+                name="Fixture Lift",
+                providers={
+                    "weightxreps": ProviderBinding(name="Remote Fixture Lift"),
+                },
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        exercise_resolution,
+        "load_packaged_exercise_catalog",
+        lambda: catalog,
+        raising=False,
+    )
+
+    resolved = resolve_exercise_ids(
+        date="2026-06-20",
+        exercise_names=["Fixture Alias"],
+        local_mappings=[
+            ExerciseMapping(
+                weightxreps_name="Local Override",
+                weightxreps_id=88,
+                aliases=["Fixture Alias"],
+            )
+        ],
+        remote_exercise_ids={"Local Override": 88, "Remote Fixture Lift": 77},
+    )
+
+    assert resolved == {"Fixture Alias": 88}
+
+
+def test_approximate_shared_binding_does_not_infer_weightxreps_identity(monkeypatch):
+    catalog = ExerciseCatalog(
+        exercises=(
+            ExerciseIdentity(
+                key="generic_press",
+                name="Generic Press",
+                providers={
+                    "weightxreps": ProviderBinding(
+                        name="Generic Press",
+                        equivalence="approximate",
+                    ),
+                },
+            ),
+        )
+    )
+    monkeypatch.setattr(
+        exercise_resolution,
+        "load_packaged_exercise_catalog",
+        lambda: catalog,
+        raising=False,
+    )
+
+    with pytest.raises(ExerciseResolutionRequired) as exc:
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Unilateral Press"],
+            local_mappings=[],
+            remote_exercise_ids={"Generic Press": 77},
+        )
+
+    assert exc.value.unresolved[0].reason == "no_local_mapping"
+
+
+def _inject_shared_catalog(monkeypatch, *exercises):
+    catalog = ExerciseCatalog(exercises=tuple(exercises))
+    monkeypatch.setattr(
+        exercise_resolution,
+        "load_packaged_exercise_catalog",
+        lambda: catalog,
+        raising=False,
+    )
+    return catalog
+
+
+def test_resolves_fitbod_english_and_spanish_aliases_to_verified_weightxreps_binding(
+    monkeypatch,
+):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="fixture_lift",
+            name="Global Fixture Lift",
+            providers={
+                "fitbod": ProviderBinding(
+                    name="Fixture Lift EN",
+                    aliases=("Fixture Lift ES",),
+                    verification="verified source",
+                ),
+                "weightxreps": ProviderBinding(
+                    name="Different Remote Name",
+                    verification="verified",
+                ),
+            },
+        ),
+    )
+
+    for source_name in ("Fixture Lift EN", "Fixture Lift ES"):
+        assert resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=[source_name],
+            local_mappings=[],
+            remote_exercise_ids={"Different Remote Name": 91},
+        ) == {source_name: 91}
+
+
+def test_resolves_global_catalog_alias_to_verified_weightxreps_binding(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="fixture_lift",
+            name="Global Fixture Lift",
+            aliases=("Global Fixture Alias",),
+            providers={
+                "weightxreps": ProviderBinding(
+                    name="Different Remote Name",
+                    verification="verified",
+                ),
+            },
+        ),
+    )
+
+    assert resolve_exercise_ids(
+        date="2026-06-20",
+        exercise_names=["Global Fixture Alias"],
+        local_mappings=[],
+        remote_exercise_ids={"Different Remote Name": 92},
+    ) == {"Global Fixture Alias": 92}
+
+
+def test_approximate_source_binding_is_not_used_for_shared_resolution(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="fixture_lift",
+            name="Global Fixture Lift",
+            providers={
+                "fitbod": ProviderBinding(
+                    name="Approximate Source",
+                    equivalence="approximate",
+                ),
+                "weightxreps": ProviderBinding(
+                    name="Different Remote Name",
+                    verification="verified",
+                ),
+            },
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired):
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Approximate Source"],
+            local_mappings=[],
+            remote_exercise_ids={"Different Remote Name": 93},
+        )
+
+
+def test_approximate_weightxreps_target_is_not_used_for_shared_resolution(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="fixture_lift",
+            name="Global Fixture Lift",
+            providers={
+                "fitbod": ProviderBinding(name="Exact Source"),
+                "weightxreps": ProviderBinding(
+                    name="Different Remote Name",
+                    equivalence="approximate",
+                    verification="verified but approximate",
+                ),
+            },
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired):
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Exact Source"],
+            local_mappings=[],
+            remote_exercise_ids={"Different Remote Name": 94},
+        )
+
+
+def test_unverified_weightxreps_binding_is_not_used_for_shared_resolution(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="fixture_lift",
+            name="Global Fixture Lift",
+            providers={
+                "fitbod": ProviderBinding(name="Exact Source"),
+                "weightxreps": ProviderBinding(
+                    name="Different Remote Name",
+                    verification="unverified",
+                ),
+            },
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired):
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Exact Source"],
+            local_mappings=[],
+            remote_exercise_ids={"Different Remote Name": 95},
+        )
+
+
+def test_conflicting_shared_source_bindings_remain_unresolved(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="first_lift",
+            name="First Lift",
+            aliases=("Conflicting Source",),
+            providers={
+                "weightxreps": ProviderBinding(
+                    name="First Remote Name",
+                    verification="verified",
+                ),
+            },
+        ),
+        ExerciseIdentity(
+            key="second_lift",
+            name="Second Lift",
+            providers={
+                "garmin": ProviderBinding(name="Conflicting Source"),
+                "weightxreps": ProviderBinding(
+                    name="Second Remote Name",
+                    verification="verified",
+                ),
+            },
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired) as exc:
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Conflicting Source"],
+            local_mappings=[],
+            remote_exercise_ids={"First Remote Name": 96, "Second Remote Name": 97},
+        )
+
+    assert exc.value.unresolved[0].reason == "ambiguous_shared_binding"
+
+
+def test_catalog_identity_without_weightxreps_binding_stays_unresolved(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="fixture_lift",
+            name="Global Fixture Lift",
+            aliases=("Global Fixture Alias",),
+            providers={"fitbod": ProviderBinding(name="Fixture Lift")},
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired):
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Global Fixture Alias"],
+            local_mappings=[],
+            remote_exercise_ids={"Similar Remote Name": 98},
+        )
+
+
+@pytest.mark.parametrize("verification", ["verified", "user-confirmed"])
+def test_explicit_positive_weightxreps_verification_states_resolve(
+    monkeypatch,
+    verification,
+):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="verified_lift",
+            name="Verified Lift",
+            providers={
+                "fitbod": ProviderBinding(name="Verified Source"),
+                "weightxreps": ProviderBinding(
+                    name="Remote Verified Lift",
+                    verification=verification,
+                ),
+            },
+        ),
+    )
+
+    assert resolve_exercise_ids(
+        date="2026-06-20",
+        exercise_names=["Verified Source"],
+        local_mappings=[],
+        remote_exercise_ids={"Remote Verified Lift": 201},
+    ) == {"Verified Source": 201}
+
+
+def test_negated_reverification_status_does_not_authorize_shared_target(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="unverified_lift",
+            name="Unverified Lift",
+            providers={
+                "fitbod": ProviderBinding(name="Unverified Source"),
+                "weightxreps": ProviderBinding(
+                    name="Remote Unverified Lift",
+                    verification="not independently re-verified",
+                ),
+            },
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired):
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Unverified Source"],
+            local_mappings=[],
+            remote_exercise_ids={"Remote Unverified Lift": 202},
+        )
+
+
+def test_conflicting_normalized_remote_target_names_remain_unresolved(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="collision_lift",
+            name="Collision Lift",
+            providers={
+                "fitbod": ProviderBinding(name="Collision Source"),
+                "weightxreps": ProviderBinding(
+                    name="Remote Lift",
+                    verification="verified",
+                ),
+            },
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired) as exc:
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Collision Source"],
+            local_mappings=[],
+            remote_exercise_ids={"Remote Lift": 203, "Remote-Lift": 204},
+        )
+
+    assert exc.value.unresolved[0].reason == "ambiguous_shared_binding"
 
 
 def test_resolution_payload_includes_catalog_source():

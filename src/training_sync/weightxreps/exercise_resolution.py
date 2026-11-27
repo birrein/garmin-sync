@@ -3,6 +3,10 @@
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 
+from training_sync.domain.exercise_catalog import (
+    AmbiguousExerciseError,
+    load_packaged_exercise_catalog,
+)
 from training_sync.weightxreps.exercise_mapping import (
     ExerciseMapping,
     normalize_exercise_name,
@@ -87,10 +91,17 @@ def resolve_exercise_ids(
     catalog_source: str = "unknown",
 ) -> dict[str, int | None]:
     local_index = _local_alias_index(local_mappings)
+    shared_catalog = load_packaged_exercise_catalog()
     remote_index = {
         normalize_exercise_name(name): (name, exercise_id)
         for name, exercise_id in remote_exercise_ids.items()
     }
+    remote_names_by_normalized: dict[str, list[tuple[str, int]]] = {}
+    for remote_name, exercise_id in remote_exercise_ids.items():
+        remote_names_by_normalized.setdefault(
+            normalize_exercise_name(remote_name),
+            [],
+        ).append((remote_name, exercise_id))
     remote_ids = set(remote_exercise_ids.values())
 
     resolved: dict[str, int | None] = {}
@@ -157,12 +168,75 @@ def resolve_exercise_ids(
             resolved[exercise_name] = remote_match[1]
             continue
 
+        try:
+            shared_identity = _resolve_shared_identity(
+                shared_catalog,
+                exercise_name,
+            )
+        except KeyError:
+            shared_identity = None
+        except AmbiguousExerciseError:
+            unresolved.append(
+                UnresolvedExercise(
+                    incoming_exercise=exercise_name,
+                    normalized_name=normalized_name,
+                    reason="ambiguous_shared_binding",
+                    candidates=_candidate_matches(normalized_name, remote_exercise_ids),
+                )
+            )
+            continue
+
+        shared_binding = (
+            shared_identity.providers.get("weightxreps")
+            if shared_identity is not None
+            else None
+        )
+        if _verified_exact_weightxreps_binding(shared_binding):
+            target_names = [shared_binding.name, *shared_binding.aliases]
+            target_matches = {
+                exercise_id
+                for target_name in target_names
+                for _, exercise_id in remote_names_by_normalized.get(
+                    normalize_exercise_name(target_name),
+                    [],
+                )
+            }
+            if len(target_matches) == 1:
+                resolved[exercise_name] = target_matches.pop()
+                continue
+            if len(target_matches) > 1:
+                unresolved.append(
+                    UnresolvedExercise(
+                        incoming_exercise=exercise_name,
+                        normalized_name=normalized_name,
+                        reason="ambiguous_shared_binding",
+                        candidates=_candidate_matches_for_names(
+                            [normalize_exercise_name(name) for name in target_names],
+                            remote_exercise_ids,
+                        ),
+                    )
+                )
+                continue
+
         unresolved.append(
             UnresolvedExercise(
                 incoming_exercise=exercise_name,
                 normalized_name=normalized_name,
                 reason="no_local_mapping",
-                candidates=_candidate_matches(normalized_name, remote_exercise_ids),
+                candidates=_candidate_matches_for_names(
+                    [
+                        normalized_name,
+                        *(
+                            [
+                                normalize_exercise_name(name)
+                                for name in [shared_binding.name, *shared_binding.aliases]
+                            ]
+                            if _verified_exact_weightxreps_binding(shared_binding)
+                            else []
+                        ),
+                    ],
+                    remote_exercise_ids,
+                ),
             )
         )
 
@@ -170,6 +244,36 @@ def resolve_exercise_ids(
         raise ExerciseResolutionRequired(date, unresolved, catalog_source)
 
     return resolved
+
+
+def _resolve_shared_identity(catalog, name: str):
+    normalized = normalize_exercise_name(name)
+    matches = []
+    for exercise in catalog.exercises:
+        source_names = [exercise.name, *exercise.aliases]
+        for provider, binding in exercise.providers.items():
+            if binding.equivalence != "exact":
+                continue
+            if provider == "weightxreps" and not _verified_exact_weightxreps_binding(binding):
+                continue
+            source_names.extend([binding.name, *binding.aliases])
+        if normalized in {normalize_exercise_name(value) for value in source_names}:
+            matches.append(exercise)
+
+    if not matches:
+        raise KeyError(name)
+    if len(matches) > 1:
+        raise AmbiguousExerciseError(("shared exercise name", name), tuple(matches))
+    return matches[0]
+
+
+def _verified_exact_weightxreps_binding(binding) -> bool:
+    verification = (binding.verification or "").strip().casefold() if binding else ""
+    return bool(
+        binding
+        and binding.equivalence == "exact"
+        and verification in {"verified", "user-confirmed"}
+    )
 
 
 def _local_alias_index(mappings: list[ExerciseMapping]) -> dict[str, ExerciseMapping]:
