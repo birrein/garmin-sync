@@ -400,3 +400,42 @@ enum = "DUMBBELL_BULGARIAN_SPLIT_SQUAT"
 equivalence = "exact"
 provenance = ["Existing skill workflow default", "Packaged Garmin exercise catalog"]
 verification = "unverified"
+
+# Recorded profile substitutions, not automatic routes. Generic provider
+# labels do not establish the identity or execution used in the profile.
+[[exercises]]
+key = "reverse_nordic_curl"
+name = "Reverse Nordic Curl"
+provenance = ["Existing training profile mapping"]
+[exercises.providers.fitbod]
+name = "Sissy Squat"
+equivalence = "approximate"
+verification = "unverified"
+provenance = ["Existing profile substitution; provider identity not independently re-verified"]
+[exercises.providers.garmin]
+name = "Air Squat"
+equivalence = "approximate"
+category = "SQUAT"
+enum = "AIR_SQUAT"
+verification = "unverified"
+provenance = ["Existing profile substitution; target confirmed in Garmin native dictionary"]
+
+[[exercises]]
+key = "unilateral_lying_cable_leg_curl"
+name = "Curl femoral acostado unilateral en polea"
+aliases = ["Unilateral Lying Cable Leg Curl"]
+provenance = ["Existing training profile mapping and execution condition"]
+execution_condition = "Unilateral exercise; repetitions and load are per leg; complete both legs before resting."
+[exercises.providers.fitbod]
+name = "Curl de femorales acostado"
+equivalence = "approximate"
+verification = "unverified"
+provenance = ["Existing profile mapping; generic name does not establish unilateral cable execution"]
+[exercises.providers.garmin]
+name = "Weighted Leg Curl"
+equivalence = "approximate"
+category = "LEG_CURL"
+enum = "WEIGHTED_LEG_CURL"
+verification = "unverified"
+provenance = ["Existing profile mapping; target confirmed in Garmin native dictionary"]
+instructions = ["Repetitions and load are per leg; complete both legs before resting."]

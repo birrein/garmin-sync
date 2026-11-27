@@ -317,6 +317,10 @@ def test_skill_only_and_weaker_catalog_suggestions_do_not_change_import_routing(
         "Barbell Incline Bench Press",
         "Bent Over Barbell Row",
         "Dumbbell Bulgarian Split Squat",
+        "Reverse Nordic Curl",
+        "Curl femoral acostado unilateral en polea",
+        "Sissy Squat",
+        "Curl de femorales acostado",
     )
     for name in unknown_routes:
         assert get_mapping(name, {})["category"] == "UNKNOWN"

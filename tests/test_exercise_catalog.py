@@ -167,6 +167,38 @@ def test_packaged_catalog_migrates_skill_equivalences_without_weak_route_changes
         assert binding.enum is not None
 
 
+def test_profile_substitutions_are_directional_and_do_not_invent_weightxreps_bindings():
+    catalog = load_packaged_exercise_catalog()
+    nordic = catalog.resolve("Reverse Nordic Curl")
+    leg_curl = catalog.resolve("Curl femoral acostado unilateral en polea")
+    assert nordic.providers["garmin"].enum == "AIR_SQUAT"
+    assert nordic.providers["garmin"].equivalence == "approximate"
+    assert nordic.providers["fitbod"].name == "Sissy Squat"
+    assert nordic.providers["fitbod"].equivalence == "approximate"
+    assert leg_curl.providers["garmin"].enum == "WEIGHTED_LEG_CURL"
+    assert leg_curl.providers["garmin"].equivalence == "approximate"
+    assert leg_curl.providers["fitbod"].name == "Curl de femorales acostado"
+    assert "both legs" in leg_curl.execution_condition
+    for exercise in (nordic, leg_curl):
+        assert exercise.providers["garmin"].mapping_policy is None
+        assert "weightxreps" not in exercise.providers
+    with pytest.raises(KeyError):
+        catalog.resolve_provider_name("garmin", "Air Squat")
+    with pytest.raises(KeyError):
+        catalog.resolve_provider_name("garmin", "Weighted Leg Curl")
+
+
+@pytest.mark.parametrize(("name", "expected_key"), [
+    ("Sissy Squat", "reverse_nordic_curl"),
+    ("Curl de femorales acostado", "unilateral_lying_cable_leg_curl"),
+])
+def test_profile_fitbod_substitutions_require_approximate_opt_in(name, expected_key):
+    catalog = load_packaged_exercise_catalog()
+    with pytest.raises(KeyError):
+        catalog.resolve_provider_name("fitbod", name)
+    assert catalog.resolve_provider_name("fitbod", name, include_approximate=True).key == expected_key
+
+
 def test_catalog_rejects_duplicate_stable_keys_even_with_distinct_names():
     with pytest.raises(ValueError, match="Duplicate exercise key 'same_key'"):
         ExerciseCatalog(
