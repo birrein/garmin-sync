@@ -586,6 +586,24 @@ def test_conflicting_shared_source_bindings_remain_unresolved(monkeypatch):
     }
 
 
+def test_packaged_katana_resolves_verified_weightxreps_name_without_personal_id():
+    target = "Single-Arm Overhead Cable Triceps Extension"
+    source_names = [
+        "Katana unilateral", "Katana",
+        "Single Arm Overhead Cable Tricep Extension",
+        "Extensión de Tríceps a Una Mano por Encima de la Cabeza en Polea",
+    ]
+    assert resolve_exercise_ids(
+        date="2026-06-20", exercise_names=source_names,
+        local_mappings=[], remote_exercise_ids={target: 123},
+    ) == dict.fromkeys(source_names, 123)
+    with pytest.raises(ExerciseResolutionRequired):
+        resolve_exercise_ids(
+            date="2026-06-20", exercise_names=["Cable Overhead Triceps Extension"],
+            local_mappings=[], remote_exercise_ids={target: 123},
+        )
+
+
 def test_catalog_identity_without_weightxreps_binding_stays_unresolved(monkeypatch):
     _inject_shared_catalog(
         monkeypatch,

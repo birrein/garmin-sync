@@ -26,6 +26,12 @@ instructions = [
   "Repetitions and load are per arm; complete both arms before resting.",
 ]
 
+[exercises.providers.weightxreps]
+name = "Single-Arm Overhead Cable Triceps Extension"
+equivalence = "exact"
+verification = "user-confirmed"
+provenance = ["User confirmed prior exercise was exclusively unilateral Katana; renamed entry verified through Weight x Reps catalog read-back without changing its identity"]
+
 # These records preserve existing FITBOD_CUSTOM_MAP routing, not independently
 # researched equivalence. Human Garmin labels are used only where present in
 # the packaged JSON; otherwise the enum is explicit and the caveat is retained.

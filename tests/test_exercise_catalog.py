@@ -117,6 +117,12 @@ def test_packaged_catalog_contains_verified_katana_mapping():
         "fitbod", "Extensión de Tríceps a Una Mano por Encima de la Cabeza en Polea"
     ) == katana
     garmin = katana.providers["garmin"]
+    weightxreps = katana.providers["weightxreps"]
+    assert weightxreps.name == "Single-Arm Overhead Cable Triceps Extension"
+    assert weightxreps.equivalence == "exact"
+    assert weightxreps.verification == "user-confirmed"
+    assert weightxreps.remote_id is None
+    assert not weightxreps.create_if_missing
     assert garmin.equivalence == "approximate"
     assert garmin.mapping_policy == "authorized_approximation"
     assert garmin.category == "TRICEPS_EXTENSION"
