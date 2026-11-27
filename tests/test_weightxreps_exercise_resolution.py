@@ -185,14 +185,21 @@ def test_exact_shared_weightxreps_binding_resolves_provider_alias(monkeypatch):
     assert resolved == {"Fixture WxR Alias": 77}
 
 
-def test_local_mapping_precedes_shared_weightxreps_binding(monkeypatch):
+def test_local_mapping_precedes_competing_verified_shared_alias(monkeypatch):
     catalog = ExerciseCatalog(
         exercises=(
             ExerciseIdentity(
                 key="fixture_lift",
                 name="Fixture Lift",
                 providers={
-                    "weightxreps": ProviderBinding(name="Remote Fixture Lift"),
+                    "fitbod": ProviderBinding(
+                        name="Fixture Alias",
+                        verification="verified",
+                    ),
+                    "weightxreps": ProviderBinding(
+                        name="Remote Fixture Lift",
+                        verification="verified",
+                    ),
                 },
             ),
         )
@@ -227,9 +234,14 @@ def test_approximate_shared_binding_does_not_infer_weightxreps_identity(monkeypa
                 key="generic_press",
                 name="Generic Press",
                 providers={
+                    "fitbod": ProviderBinding(
+                        name="Unilateral Press",
+                        equivalence="approximate",
+                        verification="verified",
+                    ),
                     "weightxreps": ProviderBinding(
                         name="Generic Press",
-                        equivalence="approximate",
+                        verification="verified",
                     ),
                 },
             ),
@@ -264,6 +276,112 @@ def _inject_shared_catalog(monkeypatch, *exercises):
     return catalog
 
 
+@pytest.mark.parametrize(
+    ("exception_type", "message"),
+    [(FileNotFoundError, "catalog missing"), (ValueError, "catalog malformed")],
+)
+def test_shared_catalog_load_failure_is_visible_for_unresolved_names(
+    monkeypatch,
+    exception_type,
+    message,
+):
+    def fail_loading():
+        raise exception_type(message)
+
+    monkeypatch.setattr(
+        exercise_resolution,
+        "load_packaged_exercise_catalog",
+        fail_loading,
+    )
+
+    with pytest.raises(exception_type, match=message):
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Unknown Lift"],
+            local_mappings=[],
+            remote_exercise_ids={},
+        )
+
+
+@pytest.mark.parametrize(
+    ("exercise_names", "local_mappings", "remote_ids", "expected"),
+    [
+        (
+            ["Local Alias"],
+            [ExerciseMapping("Local Lift", 301, ["Local Alias"])],
+            {"Local Lift": 301},
+            {"Local Alias": 301},
+        ),
+        (
+            ["Remote Lift"],
+            [],
+            {"Remote Lift": 302},
+            {"Remote Lift": 302},
+        ),
+    ],
+)
+def test_packaged_catalog_is_not_loaded_for_local_or_direct_remote_matches(
+    monkeypatch,
+    exercise_names,
+    local_mappings,
+    remote_ids,
+    expected,
+):
+    def fail_loading():
+        raise AssertionError("shared catalog should be loaded lazily")
+
+    monkeypatch.setattr(
+        exercise_resolution,
+        "load_packaged_exercise_catalog",
+        fail_loading,
+    )
+
+    assert resolve_exercise_ids(
+        date="2026-06-20",
+        exercise_names=exercise_names,
+        local_mappings=local_mappings,
+        remote_exercise_ids=remote_ids,
+    ) == expected
+
+
+def test_missing_shared_target_stays_unresolved_with_target_suggestions(monkeypatch):
+    _inject_shared_catalog(
+        monkeypatch,
+        ExerciseIdentity(
+            key="fixture_lift",
+            name="Fixture Lift",
+            providers={
+                "fitbod": ProviderBinding(
+                    name="Fixture Source",
+                    verification="verified",
+                ),
+                "weightxreps": ProviderBinding(
+                    name="Remote Target Lift",
+                    verification="verified",
+                ),
+            },
+        ),
+    )
+
+    with pytest.raises(ExerciseResolutionRequired) as exc:
+        resolve_exercise_ids(
+            date="2026-06-20",
+            exercise_names=["Fixture Source"],
+            local_mappings=[],
+            remote_exercise_ids={"Remote Target Lift Variation": 303},
+        )
+
+    unresolved = exc.value.unresolved[0]
+    assert unresolved.reason == "no_local_mapping"
+    assert [candidate.payload() for candidate in unresolved.candidates] == [
+        {
+            "weightxreps_id": 303,
+            "weightxreps_name": "Remote Target Lift Variation",
+            "match_reason": "similar_name",
+        }
+    ]
+
+
 def test_resolves_fitbod_english_and_spanish_aliases_to_verified_weightxreps_binding(
     monkeypatch,
 ):
@@ -276,7 +394,7 @@ def test_resolves_fitbod_english_and_spanish_aliases_to_verified_weightxreps_bin
                 "fitbod": ProviderBinding(
                     name="Fixture Lift EN",
                     aliases=("Fixture Lift ES",),
-                    verification="verified source",
+                    verification="verified",
                 ),
                 "weightxreps": ProviderBinding(
                     name="Different Remote Name",
@@ -354,11 +472,14 @@ def test_approximate_weightxreps_target_is_not_used_for_shared_resolution(monkey
             key="fixture_lift",
             name="Global Fixture Lift",
             providers={
-                "fitbod": ProviderBinding(name="Exact Source"),
+                "fitbod": ProviderBinding(
+                    name="Exact Source",
+                    verification="verified",
+                ),
                 "weightxreps": ProviderBinding(
                     name="Different Remote Name",
                     equivalence="approximate",
-                    verification="verified but approximate",
+                    verification="verified",
                 ),
             },
         ),
@@ -379,11 +500,16 @@ def test_unverified_weightxreps_binding_is_not_used_for_shared_resolution(monkey
         ExerciseIdentity(
             key="fixture_lift",
             name="Global Fixture Lift",
+            aliases=("Global Fixture Alias",),
             providers={
-                "fitbod": ProviderBinding(name="Exact Source"),
+                "fitbod": ProviderBinding(
+                    name="Unverified Source",
+                    aliases=("Unverified Source Alias",),
+                    verification="unverified",
+                ),
                 "weightxreps": ProviderBinding(
                     name="Different Remote Name",
-                    verification="unverified",
+                    verification="verified",
                 ),
             },
         ),
@@ -392,10 +518,17 @@ def test_unverified_weightxreps_binding_is_not_used_for_shared_resolution(monkey
     with pytest.raises(ExerciseResolutionRequired):
         resolve_exercise_ids(
             date="2026-06-20",
-            exercise_names=["Exact Source"],
+            exercise_names=["Unverified Source Alias"],
             local_mappings=[],
             remote_exercise_ids={"Different Remote Name": 95},
         )
+
+    assert resolve_exercise_ids(
+        date="2026-06-20",
+        exercise_names=["Global Fixture Alias"],
+        local_mappings=[],
+        remote_exercise_ids={"Different Remote Name": 95},
+    ) == {"Global Fixture Alias": 95}
 
 
 def test_conflicting_shared_source_bindings_remain_unresolved(monkeypatch):
@@ -416,7 +549,10 @@ def test_conflicting_shared_source_bindings_remain_unresolved(monkeypatch):
             key="second_lift",
             name="Second Lift",
             providers={
-                "garmin": ProviderBinding(name="Conflicting Source"),
+                "garmin": ProviderBinding(
+                    name="Conflicting Source",
+                    verification="verified",
+                ),
                 "weightxreps": ProviderBinding(
                     name="Second Remote Name",
                     verification="verified",
@@ -434,6 +570,17 @@ def test_conflicting_shared_source_bindings_remain_unresolved(monkeypatch):
         )
 
     assert exc.value.unresolved[0].reason == "ambiguous_shared_binding"
+    assert exc.value.unresolved[0].shared_identity_candidates == [
+        "first_lift",
+        "second_lift",
+    ]
+    assert {
+        (candidate.weightxreps_id, candidate.weightxreps_name)
+        for candidate in exc.value.unresolved[0].candidates
+    } == {
+        (96, "First Remote Name"),
+        (97, "Second Remote Name"),
+    }
 
 
 def test_catalog_identity_without_weightxreps_binding_stays_unresolved(monkeypatch):
@@ -467,7 +614,10 @@ def test_explicit_positive_weightxreps_verification_states_resolve(
             key="verified_lift",
             name="Verified Lift",
             providers={
-                "fitbod": ProviderBinding(name="Verified Source"),
+                "fitbod": ProviderBinding(
+                    name="Verified Source",
+                    verification="verified",
+                ),
                 "weightxreps": ProviderBinding(
                     name="Remote Verified Lift",
                     verification=verification,
@@ -516,7 +666,10 @@ def test_conflicting_normalized_remote_target_names_remain_unresolved(monkeypatc
             key="collision_lift",
             name="Collision Lift",
             providers={
-                "fitbod": ProviderBinding(name="Collision Source"),
+                "fitbod": ProviderBinding(
+                    name="Collision Source",
+                    verification="verified",
+                ),
                 "weightxreps": ProviderBinding(
                     name="Remote Lift",
                     verification="verified",

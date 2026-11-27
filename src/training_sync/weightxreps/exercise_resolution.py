@@ -41,6 +41,7 @@ class UnresolvedExercise:
     candidates: list[ExerciseCandidate]
     mapped_weightxreps_id: int | None = None
     mapped_weightxreps_name: str | None = None
+    shared_identity_candidates: list[str] | None = None
 
     def payload(self) -> dict:
         payload = {
@@ -54,6 +55,8 @@ class UnresolvedExercise:
             payload["mapped_weightxreps_id"] = self.mapped_weightxreps_id
         if self.mapped_weightxreps_name is not None:
             payload["mapped_weightxreps_name"] = self.mapped_weightxreps_name
+        if self.shared_identity_candidates is not None:
+            payload["shared_identity_candidates"] = self.shared_identity_candidates
         return payload
 
 
@@ -91,7 +94,7 @@ def resolve_exercise_ids(
     catalog_source: str = "unknown",
 ) -> dict[str, int | None]:
     local_index = _local_alias_index(local_mappings)
-    shared_catalog = load_packaged_exercise_catalog()
+    shared_catalog = None
     remote_index = {
         normalize_exercise_name(name): (name, exercise_id)
         for name, exercise_id in remote_exercise_ids.items()
@@ -168,6 +171,8 @@ def resolve_exercise_ids(
             resolved[exercise_name] = remote_match[1]
             continue
 
+        if shared_catalog is None:
+            shared_catalog = load_packaged_exercise_catalog()
         try:
             shared_identity = _resolve_shared_identity(
                 shared_catalog,
@@ -175,13 +180,31 @@ def resolve_exercise_ids(
             )
         except KeyError:
             shared_identity = None
-        except AmbiguousExerciseError:
+        except AmbiguousExerciseError as exc:
+            target_names = [
+                name
+                for identity in exc.candidates
+                if _verified_exact_weightxreps_binding(
+                    identity.providers.get("weightxreps")
+                )
+                for name in [
+                    identity.providers["weightxreps"].name,
+                    *identity.providers["weightxreps"].aliases,
+                ]
+            ]
             unresolved.append(
                 UnresolvedExercise(
                     incoming_exercise=exercise_name,
                     normalized_name=normalized_name,
                     reason="ambiguous_shared_binding",
-                    candidates=_candidate_matches(normalized_name, remote_exercise_ids),
+                    candidates=_candidate_matches_for_names(
+                        [normalize_exercise_name(name) for name in target_names]
+                        or [normalized_name],
+                        remote_exercise_ids,
+                    ),
+                    shared_identity_candidates=[
+                        identity.key for identity in exc.candidates
+                    ],
                 )
             )
             continue
@@ -252,7 +275,7 @@ def _resolve_shared_identity(catalog, name: str):
     for exercise in catalog.exercises:
         source_names = [exercise.name, *exercise.aliases]
         for provider, binding in exercise.providers.items():
-            if binding.equivalence != "exact":
+            if not _verified_exact_provider_binding(binding):
                 continue
             if provider == "weightxreps" and not _verified_exact_weightxreps_binding(binding):
                 continue
@@ -267,13 +290,17 @@ def _resolve_shared_identity(catalog, name: str):
     return matches[0]
 
 
-def _verified_exact_weightxreps_binding(binding) -> bool:
+def _verified_exact_provider_binding(binding) -> bool:
     verification = (binding.verification or "").strip().casefold() if binding else ""
     return bool(
         binding
         and binding.equivalence == "exact"
         and verification in {"verified", "user-confirmed"}
     )
+
+
+def _verified_exact_weightxreps_binding(binding) -> bool:
+    return _verified_exact_provider_binding(binding)
 
 
 def _local_alias_index(mappings: list[ExerciseMapping]) -> dict[str, ExerciseMapping]:
