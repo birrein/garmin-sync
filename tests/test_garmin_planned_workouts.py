@@ -1063,6 +1063,21 @@ def test_automatic_source_ambiguity_survives_missing_garmin_destination(monkeypa
     assert explicit.mapping == {"category": "ROW", "name": "TARGET"}
 
 
+@pytest.mark.parametrize(("source_name", "native_name", "category", "enum"), [
+    ("Reverse Nordic Curl", "Air Squat", "SQUAT", "AIR_SQUAT"),
+    ("Curl femoral acostado unilateral en polea", "Weighted Leg Curl", "LEG_CURL", "WEIGHTED_LEG_CURL"),
+])
+def test_profile_substitution_does_not_auto_route_planned_workout(source_name, native_name, category, enum):
+    native_catalog = {native_name.upper(): {"category": category, "name": enum}}
+    with pytest.raises(ExerciseResolutionError, match="no unambiguous Garmin mapping"):
+        planned_module.resolve_garmin_exercise(source_name, garmin_dict=native_catalog)
+    explicit = planned_module.resolve_garmin_exercise(
+        source_name, garmin_name=native_name, garmin_dict=native_catalog,
+    )
+    assert explicit.mapping == {"category": category, "name": enum}
+    assert explicit.source == "explicit_garmin_name"
+
+
 def test_generic_garmin_katana_label_does_not_reverse_infer_unilateral_identity():
     plan = planned_workout_from_dict(strength_plan([
         {
