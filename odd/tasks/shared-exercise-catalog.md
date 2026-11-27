@@ -1,5 +1,5 @@
 # Shared exercise catalog
-Status: in progress | Branch: feature/exercises-shared-catalog | Base: b8bce6f
+Status: completed (live Weight x Reps binding explicitly deferred) | Branch: feature/exercises-shared-catalog | Base: b8bce6f
 Delivery: ask-on-risk; forecast ~900–1500 authored changed lines, separate work-unit commits. Publication not requested. Source proposal stays untracked as previously requested.
 
 ## Specs
@@ -19,7 +19,7 @@ Delivery: ask-on-risk; forecast ~900–1500 authored changed lines, separate wor
 - [x] T3 S2–S4,S6–S7,S9 — integrate Garmin and migrate verified legacy mappings, preserve planned and completed flows; worker, independent static recheck PASS, parent suite PASS, independent runtime unavailable; commit: c412655
 - [x] T4 S1–S4,S6,S8–S9 — integrate WxR, preserve local overrides and remote resolution safeguards; worker, independent static recheck PASS, parent suite PASS, independent runtime unavailable; commit: 3f2186d
 - [x] T5 S3,S5–S6 — update skills, documentation and migration inventory; resumed inline with bounded scope; verification PASS; commit: 366d878
-- [ ] T6 S5,S8–S9 — external verification and profile; final isolated wheel PASS at e427e1f, 573 full tests; profile references and local mapping validation done; live WxR binding unavailable, final package check pending; commit: partial a4ca11c,6c98396
+- [x] T6 S5,S8–S9 — profile references and local mapping validation done; final wheel 27 identities and 578 full tests PASS; live WxR binding explicitly deferred by user, remains absent; commits: a4ca11c,6c98396,c1706d5
 - [x] T7 S1–S4,S7,S9 — catalog extension hardening from nonblocking review findings; WxR 887da41, Garmin/domain 530ee77 + bounded RDD correction e427e1f; verification and RDD PASS; commit: 530ee77,e427e1f
 
 ## Log
@@ -43,3 +43,5 @@ Delivery: ask-on-risk; forecast ~900–1500 authored changed lines, separate wor
 - L18: Final isolated wheel built from `git archive HEAD` at e427e1f; both resources included, 25 identities, installed Garmin Pull Up and Katana exact execution cues verified outside checkout. No personal or remote data accessed.
 - L19: User authorized local mapping read, authenticated read-only exercise catalog query and profile reference update. Local mapping validation passed (no Katana match, no IDs exposed). Full remote catalog unavailable: configured user ID missing; authenticated session query returned HTTPError. No remote writes or invented WxR binding. Profile revealed two pre-existing platform substitution records; migrated provider names as approximate, no auto-route, Garmin native names/enums verified, private progression unchanged. RED/GREEN, 576 full, Ruff/diff PASS, independent static verification PASS; scope of external profile update pending.
 - L20: Profile updated only in five scoped replacements, verified read-back of three stable identity keys and catalog source link; personal progression, technique and goals retained. `6c98396` native RDD approved `review-06e995724bad476b`; nonblocking R3-001 recommended planned-consumer populated-dictionary regression, added separately; parent 578 full, Ruff and diff PASS. No WxR bindings or IDs added because live catalog could not be confirmed.
+- L21: `c1706d5` assessment native medium, `reviewDue=false`, `under_budget`; no extra RDD needed. Final wheel built from committed snapshot; 27 identities, Garmin native JSON, Pull Up, Katana cues and two nonautomatic profile substitutions verified outside checkout. 578 tests pass. Only missing proof: live Weight x Reps catalog (authentication configured but user ID absent, session request HTTPError).
+- L22: User selected “Dejar la equivalencia pendiente (recomendado)” rather than re-authenticate. S8's safety condition stands: no unverified WxR mapping or ID is recorded. Live catalog check is a separate deferred follow-up, not evidence of equivalence. All authorized repository/profile work verified; no push or PR requested.
