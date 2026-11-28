@@ -147,7 +147,22 @@ def _unescape_java(value: str) -> str:
         else:
             result.append(simple.get(escaped, escaped))
             index += 1
-    return "".join(result)
+    decoded: list[str] = []
+    index = 0
+    while index < len(result):
+        codepoint = ord(result[index])
+        if 0xD800 <= codepoint <= 0xDBFF:
+            if index + 1 >= len(result) or not 0xDC00 <= ord(result[index + 1]) <= 0xDFFF:
+                raise CatalogError("Invalid lone surrogate in Java properties Unicode escape")
+            low = ord(result[index + 1])
+            decoded.append(chr(0x10000 + ((codepoint - 0xD800) << 10) + low - 0xDC00))
+            index += 2
+        elif 0xDC00 <= codepoint <= 0xDFFF:
+            raise CatalogError("Invalid lone surrogate in Java properties Unicode escape")
+        else:
+            decoded.append(result[index])
+            index += 1
+    return "".join(decoded)
 
 
 def _property_lines(text: str) -> list[str]:
@@ -155,6 +170,8 @@ def _property_lines(text: str) -> list[str]:
     pending = ""
     for physical in text.splitlines():
         line = physical.lstrip() if pending else physical
+        if not pending and line.lstrip().startswith(("#", "!")):
+            continue
         pending += line
         slashes = len(pending) - len(pending.rstrip("\\"))
         if slashes % 2:
@@ -176,9 +193,14 @@ def _parse_properties(text: str) -> dict[str, str]:
         split = re.search(r"(?<!\\)([=:\s])", stripped)
         if split:
             key = stripped[:split.start()].rstrip()
-            value = stripped[split.end():].lstrip()
-            if value.startswith(("=", ":")):
-                value = value[1:].lstrip()
+            delimiter = split.group(1)
+            value = stripped[split.end():]
+            if delimiter.isspace():
+                value = value.lstrip()
+                if value.startswith(("=", ":")):
+                    value = value[1:].lstrip()
+            else:
+                value = value.lstrip()
         else:
             key, value = stripped, ""
         key, value = _unescape_java(key), _unescape_java(value)

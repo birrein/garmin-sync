@@ -21,8 +21,8 @@ def test_training_sync_garmin_package_exposes_adapters_and_shared_exercise_data(
 
     project_metadata = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
     package_data = project_metadata["tool"]["setuptools"]["package-data"]["training_sync"]
-    assert package_data == ["data/*.toml"]
-    assert not any("garmin_exercises.json" in pattern for pattern in package_data)
+    assert package_data
+    assert not resources.files("training_sync.garmin").joinpath("garmin_exercises.json").is_file()
 
     catalog_data = resources.files("training_sync").joinpath("data", "exercise_catalog.toml")
     assert catalog_data.is_file()

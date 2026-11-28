@@ -215,10 +215,14 @@ def resolve_garmin_exercise(
     3. a normalized exact catalog label is used.
 
     Fuzzy matching and automatic substitutions are not part of planned
-    publication.  A normalized catalog collision is accepted only when all
-    candidates describe the same provider identity.
+    publication. A normalized catalog collision is accepted only when all
+    candidates describe the same provider identity. With no injected catalog,
+    strength resolution may fetch Garmin's public catalog; it does not
+    authenticate or write remote workouts.
     """
 
+    if garmin_dict is not None and native_catalog is not None:
+        raise ValueError("Provide exactly one Garmin catalog source")
     catalog = garmin_dict
     shared_catalog = load_packaged_exercise_catalog()
     if garmin_name is not None:
@@ -274,13 +278,10 @@ def resolve_garmin_exercise(
         if candidates:
             return ExerciseResolution(name, name, _unique_mapping(candidates, name), "catalog")
 
-    candidates = []
-    if not candidates:
-        raise ExerciseResolutionError(
-            f"Exercise '{name}' has no unambiguous Garmin mapping; "
-            "provide an explicit garmin_name if a substitute is intended"
-        )
-    return ExerciseResolution(name, name, _unique_mapping(candidates, name), "catalog")
+    raise ExerciseResolutionError(
+        f"Exercise '{name}' has no unambiguous Garmin mapping; "
+        "provide an explicit garmin_name if a substitute is intended"
+    )
 
 
 def project_planned_workout(
@@ -290,8 +291,15 @@ def project_planned_workout(
     max_steps: int | None = None,
     catalog_service: CatalogService | None = None,
 ) -> GarminWorkoutProjection:
-    """Compile a validated plan without authentication or network I/O."""
+    """Compile a plan; strength lookup may fetch public data without login.
 
+    The only possible network access is the unauthenticated public exercise
+    catalog lookup for strength plans. It may write the local catalog cache,
+    but never authenticates or writes a remote workout.
+    """
+
+    if garmin_dict is not None and catalog_service is not None:
+        raise ValueError("Provide exactly one Garmin catalog source")
     if isinstance(workout, Mapping):
         workout = planned_workout_from_dict(dict(workout))
     if workout.sport not in _SPORT_TYPES:

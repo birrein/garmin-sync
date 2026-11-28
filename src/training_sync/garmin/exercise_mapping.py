@@ -97,6 +97,7 @@ def get_mapping(
     Returns:
         dict: A dictionary containing the Garmin 'category', 'name', and 'probability'.
     """
+    _validate_catalog_sources(garmin_dict, native_catalog, catalog_service)
     name_upper = fitbod_name.upper()
     if name_upper in FITBOD_CUSTOM_MAP:
         mapping = dict(FITBOD_CUSTOM_MAP[name_upper])
@@ -126,3 +127,9 @@ def get_mapping(
     
     mapping["probability"] = DEFAULT_PROBABILITY
     return mapping
+
+
+def _validate_catalog_sources(garmin_dict, native_catalog, catalog_service):
+    supplied = sum(value is not None for value in (garmin_dict, native_catalog, catalog_service))
+    if supplied > 1:
+        raise ValueError("Provide exactly one Garmin catalog source")

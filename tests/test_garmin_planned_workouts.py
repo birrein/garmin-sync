@@ -129,6 +129,32 @@ def test_direct_native_resolver_loads_default_operation_catalog(monkeypatch):
     }
 
 
+def test_direct_resolver_rejects_dictionary_and_native_catalog_together():
+    native = GarminCatalog((GarminExercise("ROW", "FACE_PULL", "Face Pull"),))
+    with pytest.raises(ValueError, match="exactly one Garmin catalog source"):
+        planned_module.resolve_garmin_exercise(
+            "Face Pull", garmin_dict={}, native_catalog=native
+        )
+
+
+def test_projection_rejects_dictionary_and_service_catalog_sources_together():
+    plan = planned_workout_from_dict(strength_plan([
+        {"name": "Injected Exercise", "sets": [set_with_load(8, 20)],
+         "rest_after_exercise": {"until": "time", "seconds": 60}},
+    ]))
+
+    class Service:
+        def get(self):
+            pytest.fail("conflicting injected catalog service must be rejected before use")
+
+    with pytest.raises(ValueError, match="exactly one Garmin catalog source"):
+        project_planned_workout(
+            plan,
+            garmin_dict={"INJECTED EXERCISE": {"category": "ROW", "name": "INJECTED"}},
+            catalog_service=Service(),
+        )
+
+
 def test_projection_conflict_is_detected_before_refresh_for_an_earlier_unknown():
     catalog = GarminCatalog((
         GarminExercise("SHRUG", "UPRIGHT_ROW", "Upright Row"),
@@ -170,9 +196,13 @@ def test_non_strength_projection_never_creates_a_native_catalog_service(monkeypa
 
 
 def test_catalog_refresh_rebuilds_the_complete_planned_projection_from_one_snapshot():
-    old_catalog = GarminCatalog((GarminExercise("PULL_UP", "LAT_PULLDOWN", "Lat Pull-down"),))
+    old_catalog = GarminCatalog((
+        GarminExercise("PULL_UP", "LAT_PULLDOWN", "Lat Pull-down"),
+        GarminExercise("ROW", "EXISTING_NATIVE", "Existing Native Exercise"),
+    ))
     new_catalog = GarminCatalog((
         GarminExercise("PULL_UP", "LAT_PULLDOWN_V2", "Lat Pulldown"),
+        GarminExercise("ROW", "EXISTING_NATIVE", "Existing Native Exercise"),
         GarminExercise("ROW", "MISSING_NATIVE", "Missing Native Exercise"),
     ))
 
@@ -190,12 +220,14 @@ def test_catalog_refresh_rebuilds_the_complete_planned_projection_from_one_snaps
     plan = planned_workout_from_dict(strength_plan([
         {"name": "Lat Pulldown", "sets": [set_with_load(8, 30)],
          "rest_after_exercise": {"until": "time", "seconds": 60}},
+        {"name": "Existing Native Exercise", "sets": [set_with_load(8, 30)],
+         "rest_after_exercise": {"until": "time", "seconds": 60}},
         {"name": "Missing Native Exercise", "sets": [set_with_load(8, 30)],
          "rest_after_exercise": {"until": "time", "seconds": 60}},
     ]))
     projection = project_planned_workout(plan, catalog_service=service)
     assert [step["exerciseName"] for step in active_steps(projection)] == [
-        "LAT_PULLDOWN_V2", "MISSING_NATIVE"
+        "LAT_PULLDOWN_V2", "EXISTING_NATIVE", "MISSING_NATIVE"
     ]
     assert service.attempts == 1
 

@@ -266,6 +266,7 @@ def test_garmin_exercises_status_missing_is_read_only_json(monkeypatch, tmp_path
     }
     assert result.err == ""
     assert calls == []
+    assert not (tmp_path / "missing.json").exists()
 
 
 def test_garmin_exercises_status_fresh_cache_reports_metadata_without_fetch(monkeypatch, tmp_path, capsys):
@@ -279,8 +280,11 @@ def test_garmin_exercises_status_fresh_cache_reports_metadata_without_fetch(monk
         clock=lambda: datetime(2026, 1, 2, tzinfo=UTC),
     )
     service.refresh()
+    path = tmp_path / "cache.json"
+    before_bytes = path.read_bytes()
+    before_mtime = path.stat().st_mtime_ns
     monkeypatch.setattr(cli, "CatalogService", lambda: CatalogService(
-        tmp_path / "cache.json", fetcher=lambda: pytest.fail("status must not fetch"),
+        path, fetcher=lambda: pytest.fail("status must not fetch"),
         clock=lambda: datetime(2026, 1, 3, tzinfo=UTC),
     ), raising=False)
 
@@ -290,17 +294,29 @@ def test_garmin_exercises_status_fresh_cache_reports_metadata_without_fetch(monk
     body = json.loads(result.out)
     assert body["valid"] is True and body["fresh"] is True
     assert body["fetched_at"] == "2026-01-02T00:00:00Z"
-    assert body["count"] == 16
+    assert body["count"] == 30
     assert body["source"] == "cache"
     assert result.err == ""
+    assert path.read_bytes() == before_bytes
+    assert path.stat().st_mtime_ns == before_mtime
 
 
 def test_garmin_exercises_refresh_forces_one_fetch_and_prints_json(monkeypatch, tmp_path, capsys):
     from training_sync.garmin.native_catalog import CatalogService
 
     exercises, translations = _catalog_fixture()
+    seeded_path = tmp_path / "cache.json"
+    CatalogService(seeded_path, fetcher=lambda: (exercises, translations)).refresh()
+    seeded_bytes = seeded_path.read_bytes()
+    seeded_mtime = seeded_path.stat().st_mtime_ns
+    expanded = json.loads(exercises)
+    expanded["categories"]["CORE"] = {"exercises": {"REFRESHED_ENUM": {}}}
+    refreshed_translations = translations + "CORE_REFRESHED_ENUM=Refreshed Exercise\n"
     calls = []
-    service = CatalogService(tmp_path / "cache.json", fetcher=lambda: calls.append(1) or (exercises, translations))
+    service = CatalogService(
+        seeded_path,
+        fetcher=lambda: calls.append(1) or (json.dumps(expanded), refreshed_translations),
+    )
     monkeypatch.setattr(cli, "CatalogService", lambda: service, raising=False)
     monkeypatch.setattr(cli, "get_client", lambda: pytest.fail("catalog refresh must not authenticate"))
 
@@ -309,9 +325,11 @@ def test_garmin_exercises_refresh_forces_one_fetch_and_prints_json(monkeypatch, 
     result = capsys.readouterr()
     body = json.loads(result.out)
     assert body["valid"] is True and body["fresh"] is True
-    assert body["source"] == "network" and body["count"] == 16
+    assert body["source"] == "network" and body["count"] == 31
     assert result.err == ""
     assert calls == [1]
+    assert seeded_path.read_bytes() != seeded_bytes
+    assert seeded_path.stat().st_mtime_ns != seeded_mtime
 
 
 def test_garmin_exercises_refresh_failure_has_clean_error_and_preserves_cache(monkeypatch, tmp_path, capsys):

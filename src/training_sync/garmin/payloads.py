@@ -3,7 +3,7 @@
 from datetime import datetime, timedelta
 
 from training_sync.domain.strength_workout import StrengthWorkout
-from training_sync.garmin.exercise_mapping import get_mapping
+from training_sync.garmin.exercise_mapping import _validate_catalog_sources, get_mapping
 from training_sync.garmin.native_catalog import CatalogService
 
 GRAMS_PER_KG = 1000.0
@@ -19,7 +19,12 @@ def build_exercise_sets_payload(
     *,
     catalog_service: CatalogService | None = None,
 ) -> list[dict]:
-    """Build the Garmin ACTIVE/REST exercise sets from one catalog snapshot."""
+    """Build sets from one source: legacy dict, native snapshot, or service.
+
+    A strength operation may fetch the public catalog and write its local cache;
+    it never authenticates with Garmin or writes remote workouts.
+    """
+    _validate_catalog_sources(garmin_dict, None, catalog_service)
     native_catalog = None
     if garmin_dict is None:
         service = catalog_service or CatalogService()

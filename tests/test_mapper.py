@@ -22,6 +22,7 @@ from training_sync.garmin.native_catalog import (
     CatalogService,
     GarminCatalog,
     GarminExercise,
+    parse_catalog,
 )
 from training_sync.garmin.payloads import build_exercise_sets_payload
 
@@ -198,6 +199,20 @@ def test_garmin_payload_decoding_is_owned_by_garmin_adapter():
     assert activity.duration_ms == 60_000
 
 
+@pytest.mark.parametrize("mode", ["native_and_dict", "native_and_service", "dict_and_service"])
+def test_completed_import_rejects_conflicting_injected_catalog_modes(mode):
+    native = GarminCatalog((GarminExercise("ROW", "FACE_PULL", "Face Pull"),))
+    service = type("Service", (), {"get": lambda self: None})()
+    kwargs = {"garmin_dict": {"FACE PULL": {"category": "ROW", "name": "FACE_PULL"}}}
+    if mode != "dict_and_service":
+        kwargs["native_catalog"] = native
+    if mode != "native_and_dict":
+        kwargs["catalog_service"] = service
+
+    with pytest.raises(ValueError, match="exactly one Garmin catalog source"):
+        get_mapping("Face Pull", **kwargs)
+
+
 def test_face_pull_uses_row_mapping_instead_of_suspension():
     garmin_dict = {
         "FACE PULL": {"category": "SUSPENSION", "name": "FACE_PULL"},
@@ -343,6 +358,47 @@ def test_skill_only_and_weaker_catalog_suggestions_do_not_change_import_routing(
         assert get_mapping(name, {})["name"] == enum
 
 
+def test_nonlegacy_workflow_labels_are_safe_completed_import_inputs():
+    fixture_dir = Path(__file__).parent / "fixtures"
+    canonical = parse_catalog(
+        (fixture_dir / "garmin_native_catalog.json").read_text(encoding="utf-8"),
+        (fixture_dir / "garmin_native_catalog.properties").read_text(encoding="utf-8"),
+    )
+    catalog = load_packaged_exercise_catalog()
+    tested_labels = []
+    for exercise in catalog.exercises:
+        binding = exercise.providers.get("garmin")
+        if binding is not None and binding.mapping_policy is None:
+            mapping = get_mapping(binding.name, native_catalog=canonical)
+            assert (mapping["category"], mapping["name"]) == (
+                binding.category, binding.enum
+            ), binding.name
+            tested_labels.append(binding.name)
+    assert tested_labels
+    assert get_mapping("Pull Up", native_catalog=canonical)["category"] == "PULL_UP"
+
+
+def test_migrated_shared_catalog_targets_exist_in_canonical_garmin_fixture():
+    fixture_dir = Path(__file__).parent / "fixtures"
+    canonical = parse_catalog(
+        (fixture_dir / "garmin_native_catalog.json").read_text(encoding="utf-8"),
+        (fixture_dir / "garmin_native_catalog.properties").read_text(encoding="utf-8"),
+    )
+    shared = load_packaged_exercise_catalog()
+    for source_name in (
+        "Dumbbell Rear Delt Raise", "Tuck Dragon Flag", "Back Squat",
+        "Standing Barbell Calf Raise", "Hanging Leg Raise", "Hanging Knee Raise",
+        "Dip", "Barbell Bench Press", "Barbell Incline Bench Press",
+        "Bent Over Barbell Row", "Incline Dumbbell Curl", "Dumbbell Fly",
+        "Dumbbell Bicep Curl", "Dumbbell Bulgarian Split Squat",
+    ):
+        binding = shared.resolve(source_name).providers["garmin"]
+        assert any(
+            record.category == binding.category and record.enum == binding.enum
+            for record in canonical.records
+        ), (source_name, binding.category, binding.enum)
+
+
 def test_legacy_standard_pull_up_override_stays_named_and_category_canonical():
     assert get_mapping("Pull Up", {}) == {
         "category": "PULL_UP", "name": "PULL_UP", "probability": 100.0
@@ -408,12 +464,14 @@ def test_catalog_failure_does_not_write_title_or_exercise_sets(monkeypatch, fail
     assert (client.title_writes, client.exercise_writes) == (0, 0)
 
 
-def test_completed_payload_refreshes_unknown_against_a_single_new_snapshot(caplog):
-    from training_sync.garmin.payloads import build_exercise_sets_payload
-
-    old_catalog = GarminCatalog((GarminExercise("ROW", "EXISTING", "Existing"),))
+def test_completed_payload_refreshes_unknown_and_rebuilds_existing_mapping_from_one_snapshot(caplog):
+    old_catalog = GarminCatalog((
+        GarminExercise("ROW", "EXISTING", "Existing Exercise"),
+        GarminExercise("PULL_UP", "OLD_TARGET", "Changed Exercise"),
+    ))
     new_catalog = GarminCatalog((
-        GarminExercise("ROW", "EXISTING", "Existing"),
+        GarminExercise("ROW", "EXISTING", "Existing Exercise"),
+        GarminExercise("PULL_UP", "NEW_TARGET", "Changed Exercise"),
         GarminExercise("CORE", "REFRESH_IMPORT", "Refresh Import"),
     ))
 
@@ -430,13 +488,31 @@ def test_completed_payload_refreshes_unknown_against_a_single_new_snapshot(caplo
     service = Service()
     workout = StrengthWorkout(
         date="2026-07-28", title=None,
-        exercises=[StrengthExercise("Refresh Import", [StrengthSet(reps=8, weight_kg=0)])],
+        exercises=[
+            StrengthExercise("Changed Exercise", [StrengthSet(reps=8, weight_kg=0)]),
+            StrengthExercise("Refresh Import", [StrengthSet(reps=8, weight_kg=0)]),
+        ],
     )
     payload = build_exercise_sets_payload(workout, [], catalog_service=service)
-    assert payload[0]["exercises"][0]["category"] == "CORE"
-    assert payload[0]["exercises"][0]["name"] == "REFRESH_IMPORT"
+    assert [row["setType"] for row in payload] == ["ACTIVE", "REST", "ACTIVE", "REST"]
+    assert [row["exercises"] for row in payload if row["setType"] == "ACTIVE"] == [
+        [{"category": "PULL_UP", "name": "NEW_TARGET", "probability": 100.0}],
+        [{"category": "CORE", "name": "REFRESH_IMPORT", "probability": 100.0}],
+    ]
     assert "Sent as UNKNOWN" not in caplog.text
     assert service.attempts == 1
+
+
+def test_completed_payload_rejects_injected_dictionary_and_service_modes():
+    workout = StrengthWorkout(
+        date="2026-07-28", title=None,
+        exercises=[StrengthExercise("Face Pull", [StrengthSet(reps=8, weight_kg=0)])],
+    )
+    with pytest.raises(ValueError, match="exactly one Garmin catalog source"):
+        build_exercise_sets_payload(
+            workout, [], {"FACE PULL": {"category": "ROW", "name": "FACE_PULL"}},
+            catalog_service=object(),
+        )
 
 
 def test_slash_human_label_is_not_mistaken_for_a_qualified_identity():

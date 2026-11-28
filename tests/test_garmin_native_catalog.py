@@ -54,10 +54,9 @@ def test_missing_label_falls_back_to_enum_and_malformed_or_duplicate_records_rej
     assert catalog.records[-1].name == "EXERCISE_9"
     with pytest.raises(CatalogError):
         parse_catalog({"categories": {}}, "")
-    duplicate = payload()
-    duplicate["categories"]["PULL_UP"]["exercises"]["LAT_PULLDOWN2"] = {}
-    with pytest.raises(CatalogError):
-        parse_catalog(duplicate, "")
+    duplicate = '{"categories":{"PULL_UP":{"exercises":{"LAT_PULLDOWN":{},"LAT_PULLDOWN":{}}}}}'
+    with pytest.raises(CatalogError, match="duplicate JSON key"):
+        parse_catalog(duplicate, "PULL_UP_LAT_PULLDOWN=Lat Pull-down\n")
 
 
 def test_java_properties_whitespace_around_separator_and_leading_space():
@@ -83,6 +82,42 @@ def test_java_properties_escapes_and_continuations_are_supported():
                             "PULL_UP__30_DEGREE_LAT_PULLDOWN=30-degree Lat Pull-down\n"
                             "SUSPENSION_PULL_UP=Suspension Pull-up\n")
     assert catalog.records[0].name == "Lat Pull-down!"
+
+
+def test_java_properties_preserves_delimiter_characters_and_comments_do_not_continue():
+    from training_sync.garmin.native_catalog import _parse_properties
+
+    assert _parse_properties("# ignored comment\\\nnext=value\n") == {"next": "value"}
+    assert _parse_properties("key==literal\nother=:literal\n") == {
+        "key": "=literal", "other": ":literal"
+    }
+
+
+def test_java_properties_decodes_surrogate_pairs_and_rejects_lone_surrogates():
+    from training_sync.garmin.native_catalog import _parse_properties
+
+    assert _parse_properties("key=\\uD83D\\uDE00") == {"key": "😀"}
+    for text in ("key=\\uD83D", "key=\\uDE00"):
+        with pytest.raises(CatalogError, match="surrogate"):
+            _parse_properties(text)
+
+
+def test_catalog_collisions_include_same_enum_and_same_label_across_categories():
+    data = {"categories": {
+        "PULL_UP": {"exercises": {"LAT_PULLDOWN": {}}},
+        "STRENGTH": {"exercises": {"LAT_PULLDOWN": {}}},
+        "SUSPENSION": {"exercises": {"PULL_UP": {}}},
+        "RUN": {"exercises": {"RUN": {}}},
+    }}
+    translations = ("PULL_UP_LAT_PULLDOWN=Shared label\n"
+                    "STRENGTH_LAT_PULLDOWN=Shared label\n"
+                    "SUSPENSION_PULL_UP=Pull-up\n"
+                    "RUN_RUN=Run\n")
+    catalog = parse_catalog(data, translations)
+    assert len(catalog.lookup("LAT_PULLDOWN")) == 2
+    assert len(catalog.lookup("Shared label")) == 2
+    assert len(catalog.lookup("PULL_UP")) == 1
+    assert catalog.lookup("RUN") == (next(r for r in catalog.records if r.category == "RUN"),)
 
 
 def test_cold_fetch_persists_valid_cache_and_fresh_get_does_not_refetch(tmp_path):
@@ -133,6 +168,14 @@ def test_unknown_retry_refreshes_once_after_fresh_cache_and_keeps_snapshot(tmp_p
     assert len(attempts) == 1
 
 
+def test_fresh_disk_cache_is_reused_across_service_instances(tmp_path):
+    path = tmp_path / "cache.json"
+    now = datetime(2025, 1, 1, tzinfo=UTC)
+    CatalogService(path, fetcher=lambda: (payload(), labels()), clock=lambda: now).get()
+    service = CatalogService(path, fetcher=lambda: pytest.fail("fresh disk cache refetched"), clock=lambda: now)
+    assert service.get().source == "cache"
+
+
 def test_boolean_schema_version_is_rejected(tmp_path):
     path = tmp_path / "cache.json"
     raw = {"schema_version": True, "fetched_at": "2025-01-01T00:00:00Z", "records": [
@@ -168,6 +211,55 @@ def test_status_reports_freshness_and_rejects_future_cache_timestamp(tmp_path):
     path.write_text(json.dumps(raw))
     invalid = CatalogService(path, fetcher=lambda: pytest.fail("status fetched network"), clock=lambda: now)
     assert invalid.status()["valid"] is False
+
+
+def test_stale_startup_attempt_then_miss_does_not_attempt_twice(tmp_path, caplog):
+    path = tmp_path / "cache.json"
+    stale_at = datetime(2025, 1, 1, tzinfo=UTC)
+    CatalogService(path, fetcher=lambda: (payload(), labels()), clock=lambda: stale_at).get()
+    attempts = []
+    now = stale_at + timedelta(days=8)
+    service = CatalogService(path, fetcher=lambda: (attempts.append(1) or (_ for _ in ()).throw(OSError("offline"))),
+                             clock=lambda: now)
+    snapshot = service.get()
+    assert service.refresh_on_miss() is snapshot
+    assert len(attempts) == 1
+    assert "stale Garmin exercise catalog" in caplog.text
+
+
+def test_successful_stale_refresh_replaces_disk_cache(tmp_path):
+    path = tmp_path / "cache.json"
+    original = CatalogService(path, fetcher=lambda: (payload(), labels()),
+                              clock=lambda: datetime(2025, 1, 1, tzinfo=UTC)).get()
+    updated_data = {"categories": {"PULL_UP": {"exercises": {
+        "LAT_PULLDOWN": {}, "LAT_PULLDOWN2": {}, "LAT_PULLDOWN3": {}
+    }}}}
+    updated_labels = ("PULL_UP_LAT_PULLDOWN=Lat Pull-down\n"
+                      "PULL_UP_LAT_PULLDOWN2=Lat Pull-down 2\n"
+                      "PULL_UP_LAT_PULLDOWN3=Lat Pull-down 3\n")
+    now = datetime(2025, 1, 10, tzinfo=UTC)
+    updated = CatalogService(path, fetcher=lambda: (updated_data, updated_labels), clock=lambda: now).get()
+    assert updated.source == "network"
+    assert len(updated.catalog.records) == 3
+    assert json.loads(path.read_text())["fetched_at"] == "2025-01-10T00:00:00Z"
+    assert len(original.catalog.records) == 3
+
+
+def test_miss_refresh_can_introduce_new_exercise(tmp_path):
+    path = tmp_path / "cache.json"
+    CatalogService(path, fetcher=lambda: (payload(), labels())).get()
+    expanded = {"categories": {"PULL_UP": {"exercises": {
+        "LAT_PULLDOWN": {}, "NEW_EXERCISE": {}
+    }}, "SUSPENSION": {"exercises": {"PULL_UP": {}}}}}
+    expanded_labels = ("PULL_UP_LAT_PULLDOWN=Lat Pull-down\n"
+                       "PULL_UP_NEW_EXERCISE=New exercise\n"
+                       "SUSPENSION_PULL_UP=Suspension Pull-up\n")
+    calls = []
+    service = CatalogService(path, fetcher=lambda: (calls.append(1) or (expanded, expanded_labels)))
+    service.get()
+    refreshed = service.refresh_on_miss()
+    assert len(calls) == 1
+    assert refreshed.catalog.lookup("New exercise")
 
 
 def test_miss_refresh_failure_warns_and_preserves_cached_snapshot(tmp_path, caplog):
