@@ -203,11 +203,12 @@ def test_garmin_payload_decoding_is_owned_by_garmin_adapter():
 def test_completed_import_rejects_conflicting_injected_catalog_modes(mode):
     native = GarminCatalog((GarminExercise("ROW", "FACE_PULL", "Face Pull"),))
     service = type("Service", (), {"get": lambda self: None})()
-    kwargs = {"garmin_dict": {"FACE PULL": {"category": "ROW", "name": "FACE_PULL"}}}
-    if mode != "dict_and_service":
-        kwargs["native_catalog"] = native
-    if mode != "native_and_dict":
-        kwargs["catalog_service"] = service
+    dictionary = {"FACE PULL": {"category": "ROW", "name": "FACE_PULL"}}
+    kwargs = {
+        "native_and_dict": {"native_catalog": native, "garmin_dict": dictionary},
+        "native_and_service": {"native_catalog": native, "catalog_service": service},
+        "dict_and_service": {"garmin_dict": dictionary, "catalog_service": service},
+    }[mode]
 
     with pytest.raises(ValueError, match="exactly one Garmin catalog source"):
         get_mapping("Face Pull", **kwargs)

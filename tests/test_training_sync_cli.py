@@ -308,7 +308,6 @@ def test_garmin_exercises_refresh_forces_one_fetch_and_prints_json(monkeypatch, 
     seeded_path = tmp_path / "cache.json"
     CatalogService(seeded_path, fetcher=lambda: (exercises, translations)).refresh()
     seeded_bytes = seeded_path.read_bytes()
-    seeded_mtime = seeded_path.stat().st_mtime_ns
     expanded = json.loads(exercises)
     expanded["categories"]["CORE"] = {"exercises": {"REFRESHED_ENUM": {}}}
     refreshed_translations = translations + "CORE_REFRESHED_ENUM=Refreshed Exercise\n"
@@ -329,7 +328,9 @@ def test_garmin_exercises_refresh_forces_one_fetch_and_prints_json(monkeypatch, 
     assert result.err == ""
     assert calls == [1]
     assert seeded_path.read_bytes() != seeded_bytes
-    assert seeded_path.stat().st_mtime_ns != seeded_mtime
+    reopened = CatalogService(seeded_path, fetcher=lambda: pytest.fail("fresh cache must not fetch"))
+    assert any(record.category == "CORE" and record.enum == "REFRESHED_ENUM"
+               for record in reopened.get().catalog.records)
 
 
 def test_garmin_exercises_refresh_failure_has_clean_error_and_preserves_cache(monkeypatch, tmp_path, capsys):
