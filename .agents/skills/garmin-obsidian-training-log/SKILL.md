@@ -101,7 +101,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 5. For Fitbod strength imports, update Garmin first.
    Extract the workout from the screenshots.
    Capture exercise names, set counts, reps, load, and whether the exercise is bodyweight.
-   Read [references/garmin-exercise-mapping.md](references/garmin-exercise-mapping.md) and the packaged shared catalog `src/training_sync/data/exercise_catalog.toml` before choosing Garmin exercise names. The catalog is the shared source for provider identities, evidence, and automatic-routing policy; keep local Weight x Reps IDs in local configuration only.
+   Read [references/garmin-exercise-mapping.md](references/garmin-exercise-mapping.md) and the packaged shared catalog `src/training_sync/data/exercise_catalog.toml` before choosing Garmin exercise names. The shared catalog defines provider policy; Garmin's live public native catalog supplies current category/enum identities and labels. Keep local Weight x Reps IDs in local configuration only. Strength preview may access the public endpoints and fetch/cache the catalog on cold or stale cache, without Garmin authentication; non-strength preview remains offline.
    Build a JSON payload with this shape:
 
    ```json
@@ -264,7 +264,7 @@ Use this skill only for this personal flow. It assumes Garmin Connect, the local
 
 ## Garmin Mapping Rules
 
-- Consult `src/training_sync/data/exercise_catalog.toml` as the shared source for verified provider equivalences, aliases, conditions, and mapping policy; personal IDs remain in local configuration.
+- Consult `src/training_sync/data/exercise_catalog.toml` as the shared source for verified provider equivalences, aliases, conditions, and mapping policy; resolve current Garmin native identities from its dynamic public catalog. Personal IDs remain in local configuration.
 - Confirmed mappings take precedence over broad similarity.
 - If Garmin exposes multiple plausible exercises, choose the closest movement pattern and equipment match.
 - Prefer the Garmin name already used in prior daily notes when it is clearly the same exercise.

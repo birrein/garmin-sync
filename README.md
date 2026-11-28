@@ -156,7 +156,7 @@ paths.
 
 ## Authentication
 
-The first time you run a Garmin command, it will interactively ask for your Garmin Connect email and password in your terminal.
+The first time you run an authenticated Garmin Connect command, it will interactively ask for your Garmin Connect email and password in your terminal. The public exercise-catalog status and refresh commands do not authenticate.
 It will then generate a session token file outside the repo:
 
 ```text
@@ -175,9 +175,20 @@ Import a strength-training JSON document by providing its file path:
 training-sync garmin import-strength example_workout.json
 ```
 
-Garmin exercise identities and reviewed source-to-provider equivalences are maintained in the shared packaged TOML catalog at `src/training_sync/data/exercise_catalog.toml`. The Garmin provider enum/category must be checked against `src/training_sync/garmin/garmin_exercises.json`; do not add a second mapping table or edit the compatibility export in `exercise_mapping.py`. Keep local Weight x Reps IDs and aliases in `~/.config/training-sync/weightxreps-exercises.toml`; never copy personal IDs or vault configuration into the shared catalog.
+Garmin exercise identities and reviewed source-to-provider equivalences are maintained in the shared packaged TOML catalog at `src/training_sync/data/exercise_catalog.toml`. Garmin's native category/enum catalog is fetched from its public endpoints and cached locally; it is not bundled or maintained as a static copy. Do not add a second mapping table or edit the compatibility export in `exercise_mapping.py`. Keep local Weight x Reps IDs and aliases in `~/.config/training-sync/weightxreps-exercises.toml`; never copy personal IDs or vault configuration into the shared catalog.
 
-The TOML catalog is package data and is loaded by the shared catalog API. When adding an entry, reuse an existing stable identity, retain provenance and verification strength, distinguish approximate matches from exact equivalences, and leave unapproved/workflow-only choices without automatic routing policy. Provenance records where a claim came from; it is not verification. Policy-free exact Garmin routes require explicit `verified` or `user-confirmed` target verification, while the separately stored global identity remains resolvable on its own. Provider source names require exact equivalence and positive verification (`verified` or `user-confirmed`); missing, weakly described, unverified, and approximate source bindings are not source equivalences. `legacy_override` is exact-only; `authorized_approximation` is approximate-only. Unknown TOML fields are rejected to catch misspellings. Verify packaged Garmin names/enums and run the catalog and consumer tests before distribution.
+Use these commands to inspect or force-refresh the local Garmin catalog:
+
+```bash
+training-sync garmin exercises status
+training-sync garmin exercises refresh
+```
+
+Both commands print JSON and require no Garmin authentication. `status` only reads the cache and never fetches. `refresh` force-fetches the catalog and leaves any previous cache intact if download or validation fails. The cache is stored at `~/.cache/training-sync/garmin/exercise-catalog.json`, or under `$XDG_CACHE_HOME/training-sync/garmin/exercise-catalog.json` when `XDG_CACHE_HOME` is an absolute path. Entries are fresh for seven days. A cold first use requires Internet access; expired data triggers an update attempt. If that attempt fails, a valid stale cache is used with a warning on stderr. Without any valid cache, the operation fails clearly. Garmin's endpoints are public and unauthenticated, but are not a guaranteed stable API.
+
+Downloads are validated before atomic replacement: malformed/duplicate identities are rejected, at least 90% of exercise identities must have translations, and a catalog shrinking by more than 25% is treated as suspicious truncation. Every exercise operation uses one consistent snapshot and attempts at most one refresh; unknown names may trigger that one update, while ambiguity is not retried. Garmin's native identity is `CATEGORY/ENUM` (for example `PULL_UP/LAT_PULLDOWN`); use that explicit form to disambiguate. Category-only legacy forms remain supported where existing mappings permit them. Catalog access does not authenticate or write remote workouts. Strength workout preview may fetch and cache the public catalog; endurance planning remains offline and does not depend on it.
+
+The TOML catalog is package data and is loaded by the shared catalog API. When adding an entry, reuse an existing stable identity, retain provenance and verification strength, distinguish approximate matches from exact equivalences, and leave unapproved/workflow-only choices without automatic routing policy. Provenance records where a claim came from; it is not verification. Policy-free exact Garmin routes require explicit `verified` or `user-confirmed` target verification, while the separately stored global identity remains resolvable on its own. Provider source names require exact equivalence and positive verification (`verified` or `user-confirmed`); missing, weakly described, unverified, and approximate source bindings are not source equivalences. `legacy_override` is exact-only; `authorized_approximation` is approximate-only. Unknown TOML fields are rejected to catch misspellings. Run catalog and consumer tests before distribution.
 
 ### 2. Fetching Activities from Garmin
 
@@ -282,14 +293,21 @@ the preflight before either destination is changed.
 Chat, a Fitbod screenshot, or a daily note is an input for the assistant, not a
 CLI parser contract. The assistant first turns the prescription into versioned
 JSON, resolves any genuinely missing choices, and preserves optional provenance
-only as local metadata. The JSON is independent of the vault and can be
-previewed offline:
+only as local metadata. The JSON is independent of the vault. Non-strength
+workout previews remain offline; strength previews may access Garmin's public
+exercise-catalog endpoints and populate the local cache, but do not authenticate
+with Garmin or write remote workouts:
 
 ```bash
 training-sync garmin workout preview examples/planned-strength.json
 training-sync garmin workout preview examples/planned-cycling.json
 training-sync garmin workout preview examples/planned-running-power.json
 ```
+
+For non-strength plans, preview remains fully offline. A strength preview may
+fetch the public Garmin exercise catalog and cache it locally on first use or
+when refresh is needed; it does not require Garmin authentication. The preview
+is still read-only and makes no remote workout writes.
 
 The preview is the exact executable sequence submitted to Garmin: warm-up,
 work, recovery, cooldown, exercise identity, reps/time/distance/lap

@@ -1,6 +1,15 @@
 # Garmin Exercise Mapping
 
-Use `src/training_sync/data/exercise_catalog.toml` as the source for exercise identities, provider names, evidence and routing policies. The Garmin provider dictionary at `src/training_sync/garmin/garmin_exercises.json` contains native names and enums; intentional legacy overrides in the shared catalog take precedence over conflicting generic entries (notably standard pull-ups).
+Use `src/training_sync/data/exercise_catalog.toml` for shared exercise identities, evidence and routing policies. Garmin's native catalog is obtained dynamically from its public exercise and translation endpoints and cached locally; it is not a static packaged dictionary. Intentional legacy overrides in the shared catalog take precedence over conflicting generic entries (notably standard pull-ups).
+
+## Dynamic Garmin catalog
+
+- `training-sync garmin exercises status` prints JSON metadata from the local cache only and never fetches or authenticates.
+- `training-sync garmin exercises refresh` force-fetches and validates the public catalog, without Garmin authentication or remote workout writes. A failed refresh leaves the last valid cache bytes intact.
+- Cache location: `~/.cache/training-sync/garmin/exercise-catalog.json`, or `$XDG_CACHE_HOME/training-sync/garmin/exercise-catalog.json` when `XDG_CACHE_HOME` is absolute. Freshness is seven days. A cold first use requires Internet. Expiry triggers a refresh attempt; on failure a valid stale catalog is used with a warning on stderr. If there is no valid cache, the operation fails clearly.
+- The public endpoints are unauthenticated but are not a guaranteed stable API. Data is validated before atomic replacement: duplicate/malformed identities fail, translation coverage must be at least 90%, and shrinkage over 25% is rejected as likely truncation. Each operation uses one snapshot and makes at most one refresh attempt.
+- Prefer exact `CATEGORY/ENUM` syntax (for example `PULL_UP/LAT_PULLDOWN`) when selecting native identities. Display names and bare enums can collide across categories. Existing category-only legacy aliases remain supported only where specifically configured; do not generalize them.
+- Non-strength workout preview is offline. Strength preview may access the public Garmin catalog endpoints and fetch/cache data on cold or stale cache, without Garmin authentication or remote workout writes.
 
 ## Selecting a mapping
 

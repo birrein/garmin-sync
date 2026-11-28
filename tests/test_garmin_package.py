@@ -1,4 +1,5 @@
 import ast
+import tomllib
 from importlib import import_module, resources
 from pathlib import Path
 
@@ -8,18 +9,20 @@ def test_training_sync_garmin_auth_and_weight_modules_are_importable():
         import_module(f"training_sync.garmin.{module_name}")
 
 
-def test_training_sync_garmin_package_exposes_adapters_and_exercise_data():
+def test_training_sync_garmin_package_exposes_adapters_and_shared_exercise_data():
     for module_name in (
         "fetch",
         "import_strength",
         "payloads",
         "exercise_mapping",
+        "native_catalog",
     ):
         import_module(f"training_sync.garmin.{module_name}")
 
-    exercise_data = resources.files("training_sync.garmin").joinpath("garmin_exercises.json")
-    assert exercise_data.is_file()
-    assert exercise_data.read_text(encoding="utf-8").startswith("{")
+    project_metadata = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    package_data = project_metadata["tool"]["setuptools"]["package-data"]["training_sync"]
+    assert package_data == ["data/*.toml"]
+    assert not any("garmin_exercises.json" in pattern for pattern in package_data)
 
     catalog_data = resources.files("training_sync").joinpath("data", "exercise_catalog.toml")
     assert catalog_data.is_file()

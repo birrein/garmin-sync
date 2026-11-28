@@ -174,8 +174,14 @@ Before prescribing a load, repetition target, or set count for an exercise:
 
 1. Resolve the exercise name and aliases across Garmin, Weight x Reps, and the
    vault, consulting the packaged shared catalog `src/training_sync/data/exercise_catalog.toml`
-   for verified provider equivalences and mapping conditions. Keep personal
-   profile decisions and Weight x Reps IDs in their existing local sources.
+   for verified provider equivalences and mapping conditions. Garmin native
+   category/enum identities come from its dynamic public catalog, cached under
+   `~/.cache/training-sync/garmin/` (or `$XDG_CACHE_HOME/training-sync/garmin/`);
+   status is read-only, while refresh does not require Garmin authentication.
+   Non-strength preview remains offline; strength preview may access the public
+   endpoints and fetch/cache on cold or stale cache, without Garmin authentication.
+   Keep personal profile decisions and Weight x Reps IDs in their existing
+   local sources.
 2. Find the latest three completed exposures across all strength-session
    families. Do not treat a routine name as an exercise-history boundary.
 3. Open any dedicated tracker or method note named by the user or linked from a
