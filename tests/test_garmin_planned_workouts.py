@@ -10,6 +10,7 @@ from training_sync.domain.exercise_catalog import (
     ProviderBinding,
 )
 from training_sync.domain.planned_workout import planned_workout_from_dict
+from training_sync.garmin.native_catalog import GarminCatalog, GarminExercise
 from training_sync.garmin.planned_workouts import (
     ExerciseResolutionConflictError,
     ExerciseResolutionError,
@@ -110,6 +111,113 @@ def grouped_fixture(iterations, *, skip_last_rest=False, nested=False, manual_re
             {"segmentOrder": 1, "workoutSteps": [group]}
         ]
     }
+
+
+def test_direct_native_resolver_loads_default_operation_catalog(monkeypatch):
+    catalog = GarminCatalog((GarminExercise("PULL_UP", "LAT_PULLDOWN", "Lat Pull-down"),))
+
+    class Service:
+        def get(self):
+            return type("Snapshot", (), {"catalog": catalog})()
+
+        def refresh_on_miss(self):
+            pytest.fail("known direct resolution refreshed the catalog")
+
+    monkeypatch.setattr(planned_module, "CatalogService", Service)
+    assert planned_module.resolve_garmin_exercise("Lat Pulldown").mapping == {
+        "category": "PULL_UP", "name": "LAT_PULLDOWN"
+    }
+
+
+def test_projection_conflict_is_detected_before_refresh_for_an_earlier_unknown():
+    catalog = GarminCatalog((
+        GarminExercise("SHRUG", "UPRIGHT_ROW", "Upright Row"),
+        GarminExercise("BANDED_EXERCISES", "UPRIGHT_ROW", "Banded Upright Row"),
+    ))
+
+    class Service:
+        attempts = 0
+
+        def get(self):
+            return type("Snapshot", (), {"catalog": catalog})()
+
+        def refresh_on_miss(self):
+            self.attempts += 1
+            return type("Snapshot", (), {"catalog": catalog})()
+
+    service = Service()
+    plan = planned_workout_from_dict(strength_plan([
+        {"name": "Missing First", "sets": [set_with_load(8, 20)],
+         "rest_after_exercise": {"until": "time", "seconds": 60}},
+        {"name": "UPRIGHT_ROW", "sets": [set_with_load(8, 20)],
+         "rest_after_exercise": {"until": "time", "seconds": 60}},
+    ]))
+    with pytest.raises(ExerciseResolutionConflictError):
+        project_planned_workout(plan, catalog_service=service)
+    assert service.attempts == 0
+
+
+def test_non_strength_projection_never_creates_a_native_catalog_service(monkeypatch):
+    monkeypatch.setattr(
+        planned_module, "CatalogService",
+        lambda: pytest.fail("non-strength planning accessed the Garmin exercise catalog"),
+    )
+    workout = planned_workout_from_dict({
+        "schema_version": 1, "key": "run-only", "name": "Run only", "sport": "running",
+        "blocks": [{"role": "work", "steps": [{"role": "work", "termination": {"until": "distance", "meters": 1000}}]}],
+    })
+    assert project_planned_workout(workout).steps[0]["category"] == "CARDIO"
+
+
+def test_catalog_refresh_rebuilds_the_complete_planned_projection_from_one_snapshot():
+    old_catalog = GarminCatalog((GarminExercise("PULL_UP", "LAT_PULLDOWN", "Lat Pull-down"),))
+    new_catalog = GarminCatalog((
+        GarminExercise("PULL_UP", "LAT_PULLDOWN_V2", "Lat Pulldown"),
+        GarminExercise("ROW", "MISSING_NATIVE", "Missing Native Exercise"),
+    ))
+
+    class Service:
+        attempts = 0
+
+        def get(self):
+            return type("Snapshot", (), {"catalog": old_catalog})()
+
+        def refresh_on_miss(self):
+            self.attempts += 1
+            return type("Snapshot", (), {"catalog": new_catalog})()
+
+    service = Service()
+    plan = planned_workout_from_dict(strength_plan([
+        {"name": "Lat Pulldown", "sets": [set_with_load(8, 30)],
+         "rest_after_exercise": {"until": "time", "seconds": 60}},
+        {"name": "Missing Native Exercise", "sets": [set_with_load(8, 30)],
+         "rest_after_exercise": {"until": "time", "seconds": 60}},
+    ]))
+    projection = project_planned_workout(plan, catalog_service=service)
+    assert [step["exerciseName"] for step in active_steps(projection)] == [
+        "LAT_PULLDOWN_V2", "MISSING_NATIVE"
+    ]
+    assert service.attempts == 1
+
+
+def test_native_garmin_resolution_supports_lat_variants_and_qualified_collisions():
+    catalog = GarminCatalog((
+        GarminExercise("PULL_UP", "LAT_PULLDOWN", "Lat Pull-down"),
+        GarminExercise("PULL_UP", "PULL_UP", "Pull-up"),
+        GarminExercise("SUSPENSION", "PULL_UP", "Suspension Pull-up"),
+        GarminExercise("ROW", "FACE_PULL", "Face Pull"),
+        GarminExercise("SUSPENSION", "FACE_PULL", "Suspension Face Pull"),
+        GarminExercise("SHRUG", "UPRIGHT_ROW", "Upright Row"),
+        GarminExercise("BANDED_EXERCISES", "UPRIGHT_ROW", "Banded Upright Row"),
+    ))
+    for value in ("Lat Pulldown", "LAT_PULLDOWN", "Lat Pull-down"):
+        resolved = planned_module.resolve_garmin_exercise(value, native_catalog=catalog)
+        assert resolved.mapping == {"category": "PULL_UP", "name": "LAT_PULLDOWN"}
+    with pytest.raises(ExerciseResolutionConflictError):
+        planned_module.resolve_garmin_exercise("UPRIGHT_ROW", native_catalog=catalog)
+    assert planned_module.resolve_garmin_exercise(
+        "UPRIGHT_ROW", garmin_name="SHRUG/UPRIGHT_ROW", native_catalog=catalog
+    ).mapping == {"category": "SHRUG", "name": "UPRIGHT_ROW"}
 
 
 @pytest.mark.parametrize("iterations", [2, 3, 4, 5])

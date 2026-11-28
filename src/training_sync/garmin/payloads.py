@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 
 from training_sync.domain.strength_workout import StrengthWorkout
 from training_sync.garmin.exercise_mapping import get_mapping
+from training_sync.garmin.native_catalog import CatalogService
 
 GRAMS_PER_KG = 1000.0
 DEFAULT_ACTIVE_DURATION = 30.0
@@ -14,14 +15,28 @@ REST_WEIGHT = None
 def build_exercise_sets_payload(
     workout: StrengthWorkout,
     existing_sets: list[dict],
-    garmin_dict: dict,
+    garmin_dict: dict | None = None,
+    *,
+    catalog_service: CatalogService | None = None,
 ) -> list[dict]:
-    """Build the Garmin ACTIVE/REST exercise sets payload for a strength workout."""
+    """Build the Garmin ACTIVE/REST exercise sets from one catalog snapshot."""
+    native_catalog = None
+    if garmin_dict is None:
+        service = catalog_service or CatalogService()
+        native_catalog = service.get().catalog
+        mappings = [
+            get_mapping(item.name, native_catalog=native_catalog, _warn_unknown=False)
+            for item in workout.exercises
+        ]
+        if any(mapping["category"] == "UNKNOWN" for mapping in mappings):
+            native_catalog = service.refresh_on_miss().catalog
+            mappings = [get_mapping(item.name, native_catalog=native_catalog) for item in workout.exercises]
+    else:
+        mappings = [get_mapping(item.name, garmin_dict) for item in workout.exercises]
     sets_payload = []
     existing_index = 0
 
-    for exercise in workout.exercises:
-        mapping = get_mapping(exercise.name, garmin_dict)
+    for exercise, mapping in zip(workout.exercises, mappings):
 
         for workout_set in exercise.sets:
             active_base = _existing_set(existing_sets, existing_index)

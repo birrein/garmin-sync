@@ -2,10 +2,15 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
+import training_sync.garmin.planned_workouts as planned_module
+import training_sync.use_cases.manage_planned_workouts as manage_module
 from training_sync.domain.planned_workout import planned_workout_from_dict
+from training_sync.garmin.native_catalog import CatalogService
 from training_sync.garmin.planned_workouts import project_planned_workout
 from training_sync.use_cases.manage_planned_workouts import (
     CalendarOperationError,
@@ -405,6 +410,64 @@ def test_remove_retry_reconciles_a_lost_delete_response_without_repeating_delete
     assert first.state == "uncertain"
     assert second.state == "verified"
     assert client.unschedule_calls == 1
+
+
+def test_replace_reuses_one_stale_catalog_snapshot_across_preflight_and_publish(
+    monkeypatch, tmp_path, caplog
+):
+    client = ProviderBoundaryCalendarClient()
+    schedule_existing(client, 900, "2026-09-13")
+    fixture_dir = Path(__file__).parent / "fixtures"
+    exercises = (fixture_dir / "garmin_native_catalog.json").read_text(encoding="utf-8")
+    translations = (fixture_dir / "garmin_native_catalog.properties").read_text(encoding="utf-8")
+    now = datetime(2026, 9, 1, tzinfo=UTC)
+    cache_path = tmp_path / "stale-catalog.json"
+    CatalogService(
+        cache_path,
+        fetcher=lambda: (exercises, translations),
+        clock=lambda: now - timedelta(days=8),
+    ).get()
+    original_cache = cache_path.read_bytes()
+    fetches = []
+
+    def offline_fetch():
+        fetches.append(1)
+        raise OSError("offline")
+
+    def offline_service():
+        return CatalogService(
+            cache_path, fetcher=offline_fetch, clock=lambda: now
+        )
+
+    monkeypatch.setattr(planned_module, "CatalogService", offline_service)
+    monkeypatch.setattr(manage_module, "CatalogService", offline_service)
+    result = replace_calendar_workout(
+        client, 900, plan(name="Stale Cache Replacement"),
+        authorized=True, journal_path=None,
+    )
+
+    assert result.state == "verified"
+    assert client.upload_calls == 1
+    assert cache_path.read_bytes() == original_cache
+    assert len(fetches) == 1
+    assert caplog.text.count("Using stale Garmin exercise catalog") == 1
+
+
+def test_non_strength_replacement_preflight_does_not_construct_catalog_service(monkeypatch):
+    client = FakeCalendarClient()
+    schedule_existing(client, 900, "2026-09-13")
+    monkeypatch.setattr(
+        manage_module, "CatalogService",
+        lambda: pytest.fail("non-strength replacement accessed the exercise catalog"),
+    )
+    running = planned_workout_from_dict({
+        "schema_version": 1, "key": "running-replacement", "name": "Run", "sport": "running",
+        "blocks": [{"role": "work", "steps": [{
+            "role": "work", "termination": {"until": "distance", "meters": 1000}
+        }]}],
+    })
+    result = replace_calendar_workout(client, 900, running, authorized=False)
+    assert result.state == "preview"
 
 
 def test_replace_clones_one_date_and_keeps_other_occurrences_and_template():

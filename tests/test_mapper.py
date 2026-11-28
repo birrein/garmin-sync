@@ -1,6 +1,9 @@
+from pathlib import Path
+
 import pytest
 
 import training_sync.garmin.exercise_mapping as mapping_module
+import training_sync.garmin.import_strength as import_module
 from training_sync.domain.exercise_catalog import (
     ExerciseCatalog,
     ExerciseIdentity,
@@ -13,10 +16,12 @@ from training_sync.domain.strength_workout import (
     StrengthWorkout,
 )
 from training_sync.garmin.activity import decode_activity
-from training_sync.garmin.exercise_mapping import (
-    FITBOD_CUSTOM_MAP,
-    get_mapping,
-    load_garmin_dict,
+from training_sync.garmin.exercise_mapping import FITBOD_CUSTOM_MAP, get_mapping
+from training_sync.garmin.native_catalog import (
+    CatalogError,
+    CatalogService,
+    GarminCatalog,
+    GarminExercise,
 )
 from training_sync.garmin.payloads import build_exercise_sets_payload
 
@@ -338,41 +343,150 @@ def test_skill_only_and_weaker_catalog_suggestions_do_not_change_import_routing(
         assert get_mapping(name, {})["name"] == enum
 
 
-def test_nonlegacy_workflow_labels_are_safe_completed_import_inputs():
-    garmin = load_garmin_dict()
-    catalog = load_packaged_exercise_catalog()
-    for exercise in catalog.exercises:
-        binding = exercise.providers.get("garmin")
-        if binding is not None and binding.mapping_policy is None:
-            mapping = get_mapping(binding.name, garmin)
-            assert (mapping["category"], mapping["name"]) == (binding.category, binding.enum), binding.name
-    assert get_mapping("Pull Up", garmin)["category"] == "PULL_UP"
+def test_legacy_standard_pull_up_override_stays_named_and_category_canonical():
+    assert get_mapping("Pull Up", {}) == {
+        "category": "PULL_UP", "name": "PULL_UP", "probability": 100.0
+    }
 
 
-def test_migrated_skill_targets_exist_in_packaged_garmin_catalog():
-    garmin = load_garmin_dict()
-    catalog = load_packaged_exercise_catalog()
-    for source_name in (
-        "Dumbbell Rear Delt Raise",
-        "Tuck Dragon Flag",
-        "Back Squat",
-        "Standing Barbell Calf Raise",
-        "Hanging Leg Raise",
-        "Hanging Knee Raise",
-        "Dip",
-        "Barbell Bench Press",
-        "Barbell Incline Bench Press",
-        "Bent Over Barbell Row",
-        "Incline Dumbbell Curl",
-        "Dumbbell Fly",
-        "Dumbbell Bicep Curl",
-        "Dumbbell Bulgarian Split Squat",
-    ):
-        binding = catalog.resolve(source_name).providers["garmin"]
-        assert garmin[binding.enum]["category"] == binding.category
-    # The explicit legacy Pull Up override intentionally differs from Garmin's
-    # generic suspension entry; confirm it was not duplicated by the migration.
-    assert catalog.resolve("Pull Up").providers["garmin"].category == "PULL_UP"
+def test_title_only_completed_import_does_not_load_the_exercise_catalog(monkeypatch):
+    monkeypatch.setattr(import_module, "CatalogService", lambda: pytest.fail("unexpected catalog load"))
+
+    class Client:
+        def __init__(self):
+            self.titles = []
+
+        def get_activities_by_date(self, start, end):
+            return [{"activityId": 7, "activityType": {"typeKey": "strength_training"}}]
+
+        def set_activity_name(self, activity_id, title):
+            self.titles.append((activity_id, title))
+
+    client = Client()
+    import_module.push_workout(client, {"date": "2026-07-28", "title": "Title only", "exercises": []})
+    assert client.titles == [(7, "Title only")]
+
+
+@pytest.mark.parametrize("failure", ["cold", "ambiguous"])
+def test_catalog_failure_does_not_write_title_or_exercise_sets(monkeypatch, failure):
+    class Service:
+        def get(self):
+            if failure == "cold":
+                raise CatalogError("No valid Garmin exercise catalog is available")
+            return type("Snapshot", (), {"catalog": GarminCatalog((
+                GarminExercise("ROW", "FACE_PULL", "Face Pull"),
+                GarminExercise("SUSPENSION", "FACE_PULL", "Suspension Face Pull"),
+            ))})()
+
+        def refresh_on_miss(self):
+            pytest.fail("conflicts must not refresh")
+
+    monkeypatch.setattr(import_module, "CatalogService", Service)
+
+    class Client:
+        title_writes = 0
+        exercise_writes = 0
+
+        def get_activities_by_date(self, start, end):
+            return [{"activityId": 7, "activityType": {"typeKey": "strength_training"}}]
+
+        def set_activity_name(self, activity_id, title):
+            self.title_writes += 1
+
+        def get_activity_exercise_sets(self, activity_id):
+            return {"exerciseSets": []}
+
+        def set_activity_exercise_sets(self, activity_id, payload):
+            self.exercise_writes += 1
+
+    client = Client()
+    with pytest.raises((CatalogError, ValueError)):
+        import_module.push_workout(client, {
+            "date": "2026-07-28", "title": "Never partially write",
+            "exercises": [{"name": "FACE_PULL", "sets": [{"reps": 8, "weight": 0}]}],
+        })
+    assert (client.title_writes, client.exercise_writes) == (0, 0)
+
+
+def test_completed_payload_refreshes_unknown_against_a_single_new_snapshot(caplog):
+    from training_sync.garmin.payloads import build_exercise_sets_payload
+
+    old_catalog = GarminCatalog((GarminExercise("ROW", "EXISTING", "Existing"),))
+    new_catalog = GarminCatalog((
+        GarminExercise("ROW", "EXISTING", "Existing"),
+        GarminExercise("CORE", "REFRESH_IMPORT", "Refresh Import"),
+    ))
+
+    class Service:
+        attempts = 0
+
+        def get(self):
+            return type("Snapshot", (), {"catalog": old_catalog})()
+
+        def refresh_on_miss(self):
+            self.attempts += 1
+            return type("Snapshot", (), {"catalog": new_catalog})()
+
+    service = Service()
+    workout = StrengthWorkout(
+        date="2026-07-28", title=None,
+        exercises=[StrengthExercise("Refresh Import", [StrengthSet(reps=8, weight_kg=0)])],
+    )
+    payload = build_exercise_sets_payload(workout, [], catalog_service=service)
+    assert payload[0]["exercises"][0]["category"] == "CORE"
+    assert payload[0]["exercises"][0]["name"] == "REFRESH_IMPORT"
+    assert "Sent as UNKNOWN" not in caplog.text
+    assert service.attempts == 1
+
+
+def test_slash_human_label_is_not_mistaken_for_a_qualified_identity():
+    catalog = GarminCatalog((GarminExercise("STRETCH", "NINETY_NINETY", "90/90 Stretch"),))
+    assert get_mapping("90/90 Stretch", native_catalog=catalog) == {
+        "category": "STRETCH", "name": "NINETY_NINETY", "probability": 100.0
+    }
+
+
+def test_completed_unknown_after_startup_fetch_warns_once_without_a_second_fetch(caplog, tmp_path):
+    fixture_dir = Path(__file__).parent / "fixtures"
+    exercise_data = (fixture_dir / "garmin_native_catalog.json").read_text(encoding="utf-8")
+    translations = (fixture_dir / "garmin_native_catalog.properties").read_text(encoding="utf-8")
+    fetches = []
+    service = CatalogService(
+        tmp_path / "catalog.json",
+        fetcher=lambda: (fetches.append(1) or exercise_data, translations),
+    )
+    workout = StrengthWorkout(
+        date="2026-07-28", title=None,
+        exercises=[StrengthExercise("Still Missing", [StrengthSet(reps=8, weight_kg=0)])],
+    )
+    payload = build_exercise_sets_payload(workout, [], catalog_service=service)
+    assert payload[0]["exercises"] == [{"category": "UNKNOWN", "name": None, "probability": 100.0}]
+    assert caplog.text.count("Sent as UNKNOWN") == 1
+    assert len(fetches) == 1
+
+
+def test_category_only_compatibility_does_not_infer_other_self_enum_records_as_null():
+    catalog = GarminCatalog((
+        GarminExercise("TIRE", "TIRE", "Tire"),
+        GarminExercise("ROW", "ROW", "Row"),
+    ))
+    assert get_mapping("TIRE", native_catalog=catalog)["name"] is None
+    assert get_mapping("ROW", native_catalog=catalog)["name"] == "ROW"
+    wrong_category = GarminCatalog((GarminExercise("ROW", "TIRE", "Tire"),))
+    assert get_mapping("TIRE", native_catalog=wrong_category)["name"] == "TIRE"
+    assert get_mapping("ROW/TIRE", native_catalog=wrong_category)["name"] == "TIRE"
+
+
+def test_completed_native_import_surfaces_ambiguity_and_accepts_qualified_identity():
+    catalog = GarminCatalog((
+        GarminExercise("ROW", "FACE_PULL", "Face Pull"),
+        GarminExercise("SUSPENSION", "FACE_PULL", "Suspension Face Pull"),
+    ))
+    with pytest.raises(ValueError, match="Conflicting Garmin mappings"):
+        get_mapping("FACE_PULL", native_catalog=catalog)
+    assert get_mapping("SUSPENSION/FACE_PULL", native_catalog=catalog) == {
+        "category": "SUSPENSION", "name": "FACE_PULL", "probability": 100.0
+    }
 
 
 def test_unknown_import_keeps_unknown_warning_and_exact_uppercase_fallback(caplog):

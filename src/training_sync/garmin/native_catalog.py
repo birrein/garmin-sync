@@ -21,12 +21,26 @@ MAX_AGE = timedelta(days=7)
 # A greater than 25% shrink is treated as likely truncation, not catalog churn.
 MAX_SHRINK_FRACTION = 0.25
 MIN_LABEL_COVERAGE = 0.90
+CATEGORY_ONLY_ALIASES = frozenset({
+    "HIP RAISE", "RUN", "LEG CURL", "DEADLIFT", "CARRY", "CHOP", "CORE",
+    "ELLIPTICAL", "HYPEREXTENSION", "SHRUG", "TIRE", "BATTLE ROPE",
+    "BENCH PRESS", "CALF RAISE", "FLOOR CLIMB", "HIP STABILITY", "HIP SWING",
+    "LEG RAISE", "SHOULDER STABILITY", "SLEDGE HAMMER", "STAIR STEPPER",
+})
 EXERCISES_URL = "https://connect.garmin.com/web-data/exercises/Exercises.json"
 TRANSLATIONS_URL = "https://connect.garmin.com/web-translations/exercise_types/exercise_types.properties"
+_QUALIFIED_IDENTITY = re.compile(
+    r"^(_?[A-Z0-9]+(?:_[A-Z0-9]+)*)/(_?[A-Z0-9]+(?:_[A-Z0-9]+)*)$",
+    re.IGNORECASE,
+)
 
 
 class CatalogError(RuntimeError):
     """Catalog data is unavailable or invalid."""
+
+
+class NativeExerciseConflict(ValueError):
+    """A label or enum identifies multiple category/enum records."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +69,43 @@ class GarminCatalog:
         key = normalize(value)
         found = {r for r in self.records if normalize(r.name) == key or normalize(r.enum) == key} if key else set()
         return tuple(sorted(found, key=lambda r: (r.category, r.enum, r.name)))
+
+
+def parse_qualified_identity(value: str) -> tuple[str, str] | None:
+    """Recognize only syntactically valid CATEGORY/ENUM tokens."""
+    match = _QUALIFIED_IDENTITY.fullmatch(value)
+    return (match.group(1).upper(), match.group(2).upper()) if match else None
+
+
+def lookup_native_records(value: str, catalog: GarminCatalog) -> tuple[GarminExercise, ...]:
+    """Resolve a qualified pair exactly, otherwise perform normalized label lookup."""
+    qualified = parse_qualified_identity(value)
+    if qualified is not None:
+        category, enum = qualified
+        return tuple(record for record in catalog.records
+                     if record.category == category and record.enum == enum)
+    found = {record for record in catalog.lookup(value)}
+    return tuple(sorted(found, key=lambda record: (record.category, record.enum)))
+
+
+def native_mapping(value: str, catalog: GarminCatalog) -> dict[str, str | None] | None:
+    """Return one canonical identity or report an exact-pair ambiguity."""
+    records = lookup_native_records(value, catalog)
+    pairs = {(record.category, record.enum) for record in records}
+    if len(pairs) > 1:
+        rendered = ", ".join(f"{category}/{enum}" for category, enum in sorted(pairs))
+        raise NativeExerciseConflict(f"conflicting Garmin mappings: {rendered}")
+    if not pairs:
+        return None
+    category, enum = next(iter(pairs))
+    qualified = parse_qualified_identity(value) is not None
+    record = records[0]
+    category_only = (
+        not qualified
+        and value.upper() in CATEGORY_ONLY_ALIASES
+        and record.category == record.enum
+    )
+    return {"category": category, "name": None if category_only else enum}
 
 
 def normalize(value: str) -> str:

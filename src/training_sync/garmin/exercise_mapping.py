@@ -1,13 +1,18 @@
 """
 Exercise mapping for translating imported exercise names to Garmin categories.
 """
-import json
 import logging
-import os
+from collections.abc import Mapping
 
 from training_sync.domain.exercise_catalog import (
     is_positive_verification,
     load_packaged_exercise_catalog,
+)
+from training_sync.garmin.native_catalog import (
+    CatalogService,
+    GarminCatalog,
+    NativeExerciseConflict,
+    native_mapping,
 )
 
 logger = logging.getLogger(__name__)
@@ -73,26 +78,15 @@ FITBOD_CUSTOM_MAP = _routed_fitbod_map("legacy_override")
 
 DEFAULT_PROBABILITY = 100.0
 
-def load_garmin_dict() -> dict:
-    """
-    Load the dictionary of Garmin exercises from a JSON file.
 
-    Returns:
-        dict: A dictionary mapping exercise names to their Garmin categories and sub-names.
-    """
-    dict_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'garmin_exercises.json')
-    try:
-        with open(dict_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-            for v in data.values():
-                if v.get('name') == v.get('category'):
-                    v['name'] = None
-            return data
-    except FileNotFoundError:
-        logger.warning("garmin_exercises.json not found. Using empty dictionary.")
-        return {}
-
-def get_mapping(fitbod_name: str, garmin_dict: dict) -> dict:
+def get_mapping(
+    fitbod_name: str,
+    garmin_dict: Mapping[str, Mapping[str, str | None]] | None = None,
+    *,
+    native_catalog: GarminCatalog | None = None,
+    catalog_service: CatalogService | None = None,
+    _warn_unknown: bool = True,
+) -> dict:
     """
     Get the corresponding Garmin exercise mapping for a given Fitbod exercise name.
 
@@ -108,11 +102,27 @@ def get_mapping(fitbod_name: str, garmin_dict: dict) -> dict:
         mapping = dict(FITBOD_CUSTOM_MAP[name_upper])
     elif (catalog_mapping := _catalog_import_mapping(name_upper)) is not None:
         mapping = catalog_mapping
-    elif name_upper in garmin_dict:
+    elif garmin_dict is not None and name_upper in garmin_dict:
         mapping = dict(garmin_dict[name_upper])
     else:
-        mapping = {"category": "UNKNOWN", "name": None}
-        logger.warning(f"Exercise '{name_upper}' not found. Sent as UNKNOWN.")
+        service = catalog_service
+        if native_catalog is None and garmin_dict is None:
+            service = service or CatalogService()
+            native_catalog = service.get().catalog
+        try:
+            mapping = native_mapping(fitbod_name, native_catalog) if native_catalog is not None else None
+        except NativeExerciseConflict as exc:
+            raise ValueError(f"Conflicting Garmin mappings for '{fitbod_name}': {exc}") from exc
+        if mapping is None and service is not None:
+            native_catalog = service.refresh_on_miss().catalog
+            try:
+                mapping = native_mapping(fitbod_name, native_catalog)
+            except NativeExerciseConflict as exc:
+                raise ValueError(f"Conflicting Garmin mappings for '{fitbod_name}': {exc}") from exc
+        if mapping is None:
+            mapping = {"category": "UNKNOWN", "name": None}
+            if _warn_unknown:
+                logger.warning(f"Exercise '{name_upper}' not found. Sent as UNKNOWN.")
     
     mapping["probability"] = DEFAULT_PROBABILITY
     return mapping
