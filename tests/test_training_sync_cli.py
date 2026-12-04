@@ -206,6 +206,170 @@ def test_sync_day_cli_prints_structured_exercise_resolution_error(monkeypatch, t
     assert '"status": "exercise_resolution_required"' in capsys.readouterr().out
 
 
+def _catalog_fixture():
+    from pathlib import Path
+
+    fixture_dir = Path(__file__).parent / "fixtures"
+    return (
+        (fixture_dir / "garmin_native_catalog.json").read_text(encoding="utf-8"),
+        (fixture_dir / "garmin_native_catalog.properties").read_text(encoding="utf-8"),
+    )
+
+
+def test_garmin_exercises_missing_action_is_argparse_error(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["training-sync"])
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["garmin", "exercises"])
+
+    result = capsys.readouterr()
+    assert exc.value.code == 2
+    assert result.out == ""
+    assert result.err == (
+        "usage: training-sync garmin exercises [-h] {refresh,status} ...\n"
+        "training-sync garmin exercises: error: the following arguments are required: "
+        "garmin_exercise_command\n"
+    )
+
+
+def test_garmin_workout_preview_help_discloses_conditional_catalog_access(monkeypatch, capsys):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["garmin", "workout", "preview", "--help"])
+
+    result = capsys.readouterr()
+    assert exc.value.code == 0
+    assert result.err == ""
+    help_text = " ".join(result.out.split())
+    assert "Strength preview may access Garmin's public catalog without Garmin login" in help_text
+    assert "Non-strength preview remains offline" in help_text
+
+
+def test_garmin_exercises_status_missing_is_read_only_json(monkeypatch, tmp_path, capsys):
+    from training_sync.garmin.native_catalog import CatalogService
+
+    calls = []
+    monkeypatch.setattr(cli, "CatalogService", lambda: CatalogService(
+        tmp_path / "missing.json", fetcher=lambda: calls.append("fetch")
+    ), raising=False)
+    monkeypatch.setattr(cli, "get_client", lambda: pytest.fail("catalog status must not authenticate"))
+
+    cli.main(["garmin", "exercises", "status"])
+
+    result = capsys.readouterr()
+    assert json.loads(result.out) == {
+        "valid": False, "fetched_at": None, "count": 0, "source": "none",
+        "age_seconds": None, "fresh": False,
+        "source_urls": [
+            "https://connect.garmin.com/web-data/exercises/Exercises.json",
+            "https://connect.garmin.com/web-translations/exercise_types/exercise_types.properties",
+        ],
+    }
+    assert result.err == ""
+    assert calls == []
+    assert not (tmp_path / "missing.json").exists()
+
+
+def test_garmin_exercises_status_fresh_cache_reports_metadata_without_fetch(monkeypatch, tmp_path, capsys):
+    from datetime import UTC, datetime
+
+    from training_sync.garmin.native_catalog import CatalogService
+
+    exercises, translations = _catalog_fixture()
+    service = CatalogService(
+        tmp_path / "cache.json", fetcher=lambda: (exercises, translations),
+        clock=lambda: datetime(2026, 1, 2, tzinfo=UTC),
+    )
+    service.refresh()
+    path = tmp_path / "cache.json"
+    before_bytes = path.read_bytes()
+    before_mtime = path.stat().st_mtime_ns
+    monkeypatch.setattr(cli, "CatalogService", lambda: CatalogService(
+        path, fetcher=lambda: pytest.fail("status must not fetch"),
+        clock=lambda: datetime(2026, 1, 3, tzinfo=UTC),
+    ), raising=False)
+
+    cli.main(["garmin", "exercises", "status"])
+
+    result = capsys.readouterr()
+    body = json.loads(result.out)
+    assert body["valid"] is True and body["fresh"] is True
+    assert body["fetched_at"] == "2026-01-02T00:00:00Z"
+    assert body["count"] == 30
+    assert body["source"] == "cache"
+    assert result.err == ""
+    assert path.read_bytes() == before_bytes
+    assert path.stat().st_mtime_ns == before_mtime
+
+
+def test_garmin_exercises_refresh_forces_one_fetch_and_prints_json(monkeypatch, tmp_path, capsys):
+    from training_sync.garmin.native_catalog import CatalogService
+
+    exercises, translations = _catalog_fixture()
+    seeded_path = tmp_path / "cache.json"
+    CatalogService(seeded_path, fetcher=lambda: (exercises, translations)).refresh()
+    seeded_bytes = seeded_path.read_bytes()
+    expanded = json.loads(exercises)
+    expanded["categories"]["CORE"] = {"exercises": {"REFRESHED_ENUM": {}}}
+    refreshed_translations = translations + "CORE_REFRESHED_ENUM=Refreshed Exercise\n"
+    calls = []
+    service = CatalogService(
+        seeded_path,
+        fetcher=lambda: calls.append(1) or (json.dumps(expanded), refreshed_translations),
+    )
+    monkeypatch.setattr(cli, "CatalogService", lambda: service, raising=False)
+    monkeypatch.setattr(cli, "get_client", lambda: pytest.fail("catalog refresh must not authenticate"))
+
+    cli.main(["garmin", "exercises", "refresh"])
+
+    result = capsys.readouterr()
+    body = json.loads(result.out)
+    assert body["valid"] is True and body["fresh"] is True
+    assert body["source"] == "network" and body["count"] == 31
+    assert result.err == ""
+    assert calls == [1]
+    assert seeded_path.read_bytes() != seeded_bytes
+    reopened = CatalogService(seeded_path, fetcher=lambda: pytest.fail("fresh cache must not fetch"))
+    assert any(record.category == "CORE" and record.enum == "REFRESHED_ENUM"
+               for record in reopened.get().catalog.records)
+
+
+def test_garmin_exercises_refresh_failure_has_clean_error_and_preserves_cache(monkeypatch, tmp_path, capsys):
+    from training_sync.garmin.native_catalog import CatalogService
+
+    exercises, translations = _catalog_fixture()
+    path = tmp_path / "cache.json"
+    CatalogService(path, fetcher=lambda: (exercises, translations)).refresh()
+    before = path.read_bytes()
+    service = CatalogService(path, fetcher=lambda: (_ for _ in ()).throw(OSError("offline")))
+    monkeypatch.setattr(cli, "CatalogService", lambda: service, raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["garmin", "exercises", "refresh"])
+
+    result = capsys.readouterr()
+    assert exc.value.code == 2
+    assert result.out == ""
+    assert result.err.startswith("Garmin catalog refresh failed:")
+    assert "Traceback" not in result.err and "offline" in result.err
+    assert path.read_bytes() == before
+
+
+def test_garmin_exercises_refresh_cold_cache_failure_is_clean(monkeypatch, tmp_path, capsys):
+    from training_sync.garmin.native_catalog import CatalogService
+
+    service = CatalogService(tmp_path / "missing.json", fetcher=lambda: (_ for _ in ()).throw(OSError("offline")))
+    monkeypatch.setattr(cli, "CatalogService", lambda: service, raising=False)
+
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["garmin", "exercises", "refresh"])
+
+    result = capsys.readouterr()
+    assert exc.value.code == 2
+    assert result.out == ""
+    assert result.err.startswith("Garmin catalog refresh failed:")
+    assert "Traceback" not in result.err
+
+
 def test_training_sync_garmin_fetch_dispatches_to_existing_fetch(monkeypatch):
     calls = []
 

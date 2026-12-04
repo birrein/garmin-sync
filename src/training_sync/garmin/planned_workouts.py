@@ -35,7 +35,12 @@ from training_sync.domain.planned_workout import (
     Termination,
     planned_workout_from_dict,
 )
-from training_sync.garmin.exercise_mapping import get_mapping, load_garmin_dict
+from training_sync.garmin.native_catalog import (
+    CatalogService,
+    GarminCatalog,
+    NativeExerciseConflict,
+    native_mapping,
+)
 from training_sync.garmin.workout_steps import (
     RepeatGroupLayout,
     decode_workout_steps,
@@ -198,6 +203,7 @@ def resolve_garmin_exercise(
     *,
     garmin_name: str | None = None,
     garmin_dict: Mapping[str, Mapping[str, Any]] | None = None,
+    native_catalog: GarminCatalog | None = None,
 ) -> ExerciseResolution:
     """Resolve one exercise using the planned-workout precedence contract.
 
@@ -209,14 +215,30 @@ def resolve_garmin_exercise(
     3. a normalized exact catalog label is used.
 
     Fuzzy matching and automatic substitutions are not part of planned
-    publication.  A normalized catalog collision is accepted only when all
-    candidates describe the same provider identity.
+    publication. A normalized catalog collision is accepted only when all
+    candidates describe the same provider identity. With no injected catalog,
+    strength resolution may fetch Garmin's public catalog; it does not
+    authenticate or write remote workouts.
     """
 
-    catalog = garmin_dict if garmin_dict is not None else load_garmin_dict()
+    if garmin_dict is not None and native_catalog is not None:
+        raise ValueError("Provide exactly one Garmin catalog source")
+    catalog = garmin_dict
     shared_catalog = load_packaged_exercise_catalog()
     if garmin_name is not None:
-        mapping = _resolve_catalog_label(garmin_name, catalog)
+        service = None
+        if native_catalog is None and catalog is None:
+            service = CatalogService()
+            native_catalog = service.get().catalog
+        try:
+            mapping = _resolve_catalog_label(garmin_name, catalog, native_catalog=native_catalog)
+        except ExerciseResolutionConflictError:
+            raise
+        except ExerciseResolutionError:
+            if service is None:
+                raise
+            native_catalog = service.refresh_on_miss().catalog
+            mapping = _resolve_catalog_label(garmin_name, catalog, native_catalog=native_catalog)
         instructions = _matching_authorized_instructions(name, mapping, shared_catalog)
         return ExerciseResolution(
             name, garmin_name, mapping, "explicit_garmin_name", instructions
@@ -238,24 +260,28 @@ def resolve_garmin_exercise(
             binding.instructions if authorized else (),
         )
 
-    # Keep the established adapter behavior in the normal exact-name path.
-    # We still inspect normalized candidates below so punctuation and case do
-    # not create a false unresolved result and catalog collisions are visible.
-    legacy_mapping = get_mapping(name, dict(catalog))
-    if legacy_mapping.get("category") != "UNKNOWN":
+    service = None
+    if native_catalog is None and catalog is None:
+        service = CatalogService()
+        native_catalog = service.get().catalog
+    if native_catalog is not None:
+        mapping = _planned_native_mapping(name, native_catalog)
+        if mapping is not None:
+            return ExerciseResolution(name, name, mapping, "catalog")
+        if service is not None:
+            native_catalog = service.refresh_on_miss().catalog
+            mapping = _planned_native_mapping(name, native_catalog)
+            if mapping is not None:
+                return ExerciseResolution(name, name, mapping, "catalog")
+    if catalog is not None:
         candidates = _catalog_candidates(name, catalog)
         if candidates:
-            mapping = _unique_mapping(candidates, name)
-            return ExerciseResolution(name, name, mapping, "catalog")
-        return ExerciseResolution(name, name, _without_probability(legacy_mapping), "catalog")
+            return ExerciseResolution(name, name, _unique_mapping(candidates, name), "catalog")
 
-    candidates = _catalog_candidates(name, catalog)
-    if not candidates:
-        raise ExerciseResolutionError(
-            f"Exercise '{name}' has no unambiguous Garmin mapping; "
-            "provide an explicit garmin_name if a substitute is intended"
-        )
-    return ExerciseResolution(name, name, _unique_mapping(candidates, name), "catalog")
+    raise ExerciseResolutionError(
+        f"Exercise '{name}' has no unambiguous Garmin mapping; "
+        "provide an explicit garmin_name if a substitute is intended"
+    )
 
 
 def project_planned_workout(
@@ -263,15 +289,51 @@ def project_planned_workout(
     *,
     garmin_dict: Mapping[str, Mapping[str, Any]] | None = None,
     max_steps: int | None = None,
+    catalog_service: CatalogService | None = None,
 ) -> GarminWorkoutProjection:
-    """Compile a validated plan without authentication or network I/O."""
+    """Compile a plan; strength lookup may fetch public data without login.
 
+    The only possible network access is the unauthenticated public exercise
+    catalog lookup for strength plans. It may write the local catalog cache,
+    but never authenticates or writes a remote workout.
+    """
+
+    if garmin_dict is not None and catalog_service is not None:
+        raise ValueError("Provide exactly one Garmin catalog source")
     if isinstance(workout, Mapping):
         workout = planned_workout_from_dict(dict(workout))
     if workout.sport not in _SPORT_TYPES:
         raise ValueError(f"unsupported Garmin sport '{workout.sport}'")
 
-    catalog = garmin_dict if garmin_dict is not None else load_garmin_dict()
+    native_catalog = None
+    operation_resolutions = None
+    if workout.sport == "strength_training" and garmin_dict is None and workout.exercises:
+        service = catalog_service or CatalogService()
+        native_catalog = service.get().catalog
+
+        def resolve_all() -> tuple[list[ExerciseResolution | None], ExerciseResolutionError | None]:
+            results: list[ExerciseResolution | None] = []
+            first_missing = None
+            for exercise in workout.exercises:
+                try:
+                    results.append(resolve_garmin_exercise(
+                        exercise.name, garmin_name=exercise.garmin_name,
+                        native_catalog=native_catalog,
+                    ))
+                except ExerciseResolutionConflictError:
+                    raise
+                except ExerciseResolutionError as exc:
+                    results.append(None)
+                    first_missing = first_missing or exc
+            return results, first_missing
+
+        operation_resolutions, missing = resolve_all()
+        if missing is not None:
+            native_catalog = service.refresh_on_miss().catalog
+            operation_resolutions, missing = resolve_all()
+            if missing is not None:
+                raise missing
+    catalog = garmin_dict
     raw_steps: list[dict[str, Any]] = []
     resolutions: list[ExerciseResolution] = []
     strength_units: list[_StrengthUnit] = []
@@ -290,11 +352,17 @@ def project_planned_workout(
             raw_steps.append(warmup_step)
             payload_prefix.append(warmup_step)
         for index, exercise in enumerate(workout.exercises):
-            resolution = resolve_garmin_exercise(
-                exercise.name,
-                garmin_name=exercise.garmin_name,
-                garmin_dict=catalog,
+            resolution = (
+                operation_resolutions[index]
+                if operation_resolutions is not None
+                else resolve_garmin_exercise(
+                    exercise.name,
+                    garmin_name=exercise.garmin_name,
+                    garmin_dict=catalog,
+                    native_catalog=native_catalog,
+                )
             )
+            assert resolution is not None
             resolutions.append(resolution)
             next_name = (
                 workout.exercises[index + 1].name
@@ -911,11 +979,23 @@ def _matching_authorized_instructions(
     return ()
 
 
+def _planned_native_mapping(label: str, catalog: GarminCatalog) -> dict[str, Any] | None:
+    try:
+        return native_mapping(label, catalog)
+    except NativeExerciseConflict as exc:
+        raise ExerciseResolutionConflictError(f"Exercise '{label}' has {exc}") from exc
+
+
 def _resolve_catalog_label(
     label: str,
-    catalog: Mapping[str, Mapping[str, Any]],
+    catalog: Mapping[str, Mapping[str, Any]] | None,
+    *,
+    native_catalog: GarminCatalog | None = None,
 ) -> dict[str, Any]:
-    candidates = _catalog_candidates(label, catalog, include_provider_names=True)
+    mapping = _planned_native_mapping(label, native_catalog) if native_catalog is not None else None
+    if mapping is not None:
+        return mapping
+    candidates = _catalog_candidates(label, catalog, include_provider_names=True) if catalog is not None else []
     if not candidates:
         raise ExerciseResolutionError(
             f"Explicit garmin_name '{label}' is not present in the Garmin catalog"

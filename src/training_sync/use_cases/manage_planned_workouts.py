@@ -23,6 +23,7 @@ from training_sync.garmin.diagnostics import (
     format_provider_diagnostics,
     sanitize_provider_diagnostics,
 )
+from training_sync.garmin.native_catalog import CatalogService
 from training_sync.garmin.planned_workouts import (
     GARMIN_KILOGRAM_UNIT,
     GarminWorkoutProjection,
@@ -1685,7 +1686,8 @@ def replace_calendar_workout(
     old_date = _item_calendar_date(original)
     if old_workout_id is None or old_date is None:
         raise CalendarOperationError("selected schedule has incomplete identity")
-    project_planned_workout(workout)
+    catalog_service = CatalogService() if workout.sport == "strength_training" else None
+    project_planned_workout(workout, catalog_service=catalog_service)
     if not authorized:
         return CalendarResult(
             state="preview",
@@ -1710,6 +1712,7 @@ def replace_calendar_workout(
         authorized=True,
         schedule_date=old_date,
         journal_path=journal_path,
+        catalog_service=catalog_service,
     )
     if published.state not in {"scheduled"} or published.workout_id is None:
         _record_calendar_state(

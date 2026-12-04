@@ -8,7 +8,7 @@ import logging
 from garminconnect import Garmin
 
 from training_sync.domain.strength_workout import strength_workout_from_dict
-from training_sync.garmin.exercise_mapping import load_garmin_dict
+from training_sync.garmin.native_catalog import CatalogService
 from training_sync.garmin.payloads import build_exercise_sets_payload
 
 logger = logging.getLogger(__name__)
@@ -64,20 +64,25 @@ def push_workout(client: Garmin, workout_data: dict):
     activity_id = activity.get('activityId')
     logger.info(f"Found activity: {activity_id} - {activity.get('activityName')}")
     
-    if workout.title:
-        client.set_activity_name(activity_id, workout.title)
-        logger.info(f"Updated title to: {workout.title}")
-        
     if not workout.exercises:
+        if workout.title:
+            client.set_activity_name(activity_id, workout.title)
+            logger.info(f"Updated title to: {workout.title}")
         return
 
     existing_sets = client.get_activity_exercise_sets(activity_id)
     existing_array = existing_sets.get('exerciseSets', [])
-    existing_sets['exerciseSets'] = build_exercise_sets_payload(
+    exercise_sets_payload = build_exercise_sets_payload(
         workout,
         existing_array,
-        load_garmin_dict(),
+        catalog_service=CatalogService(),
     )
+    # Validate the complete payload before the first remote write. Keep title
+    # before exercise sets on the successful write path.
+    if workout.title:
+        client.set_activity_name(activity_id, workout.title)
+        logger.info(f"Updated title to: {workout.title}")
+    existing_sets['exerciseSets'] = exercise_sets_payload
     try:
         client.set_activity_exercise_sets(activity_id, existing_sets)
         saved_sets = client.get_activity_exercise_sets(activity_id).get("exerciseSets", [])

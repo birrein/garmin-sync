@@ -28,6 +28,12 @@ from training_sync.domain.planned_workout import planned_workout_from_dict
 from training_sync.garmin.auth import get_client
 from training_sync.garmin.fetch import fetch_and_print_activities
 from training_sync.garmin.import_strength import parse_workout, push_workout
+from training_sync.garmin.native_catalog import (
+    EXERCISES_URL,
+    TRANSLATIONS_URL,
+    CatalogError,
+    CatalogService,
+)
 from training_sync.garmin.nutrition import log_foods, parse_food_item
 from training_sync.garmin.planned_workouts import project_planned_workout
 from training_sync.garmin.weight import print_weight_tag
@@ -117,6 +123,15 @@ def _add_modern_subcommands(parser: argparse.ArgumentParser) -> None:
     garmin_weight = garmin_subparsers.add_parser("weight", help="Print Garmin body-weight tag")
     garmin_weight.add_argument("date")
 
+    garmin_exercises = garmin_subparsers.add_parser(
+        "exercises", help="Inspect and refresh Garmin's public exercise catalog (no Garmin login)"
+    )
+    garmin_exercise_subparsers = garmin_exercises.add_subparsers(
+        dest="garmin_exercise_command", required=True
+    )
+    garmin_exercise_subparsers.add_parser("refresh", help="Force-refresh the local Garmin exercise catalog")
+    garmin_exercise_subparsers.add_parser("status", help="Read local Garmin exercise catalog cache status")
+
     garmin_food = garmin_subparsers.add_parser("food-log", help="Preview or log Garmin food entries")
     garmin_food.add_argument("date", type=_iso_date)
     garmin_food.add_argument("time", type=_iso_time, help="Garmin account-local meal time in HH:MM or HH:MM:SS")
@@ -130,7 +145,14 @@ def _add_modern_subcommands(parser: argparse.ArgumentParser) -> None:
 
     workout = garmin_subparsers.add_parser("workout", help="Manage planned Garmin workout templates")
     workout_subparsers = workout.add_subparsers(dest="workout_command")
-    workout_preview = workout_subparsers.add_parser("preview", help="Preview a planned workout offline")
+    workout_preview = workout_subparsers.add_parser(
+        "preview",
+        help="Preview; strength may access Garmin's public catalog, non-strength stays offline",
+        description=(
+            "Non-strength preview remains offline. Strength preview may access "
+            "Garmin's public catalog without Garmin login."
+        ),
+    )
     workout_preview.add_argument("json_file")
     workout_create = workout_subparsers.add_parser("create", help="Create and optionally schedule a workout")
     workout_create.add_argument("json_file")
@@ -268,6 +290,10 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
         print_weight_tag(client, args.date)
         return
 
+    if getattr(args, "command", None) == "garmin" and args.garmin_command == "exercises":
+        garmin_exercises_cli(args.garmin_exercise_command)
+        return
+
     if getattr(args, "command", None) == "garmin" and args.garmin_command == "food-log":
         garmin_nutrition_cli(args)
         return
@@ -328,6 +354,24 @@ def _dispatch(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None
         return
 
     parser.print_help()
+
+
+def garmin_exercises_cli(command: str | None) -> None:
+    """Manage the public Garmin exercise catalog without authenticating."""
+    service = CatalogService()
+    try:
+        if command == "status":
+            result = service.status()
+        elif command == "refresh":
+            service.refresh()
+            result = service.status()
+        else:
+            raise ValueError("Garmin exercises command is required")
+    except CatalogError as exc:
+        print(str(exc), file=sys.stderr)
+        raise SystemExit(2) from exc
+    result["source_urls"] = [EXERCISES_URL, TRANSLATIONS_URL]
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 def build_intervals_client() -> IntervalsClient:

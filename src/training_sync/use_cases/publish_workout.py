@@ -30,6 +30,7 @@ from training_sync.garmin.diagnostics import (
     format_provider_diagnostics,
     sanitize_provider_diagnostics,
 )
+from training_sync.garmin.native_catalog import CatalogService
 from training_sync.garmin.planned_workouts import (
     GarminWorkoutProjection,
     project_planned_workout,
@@ -86,6 +87,7 @@ def publish_workout(
     account: str | None = None,
     journal_path: Path | str | None = "__default__",
     max_steps: int | None = None,
+    catalog_service: CatalogService | None = None,
 ) -> PublicationResult:
     """Preview or publish one planned workout with verified recovery.
 
@@ -98,7 +100,9 @@ def publish_workout(
     if yes is not None:
         authorized = yes
     normalized = _coerce_workout(workout)
-    projection = project_planned_workout(normalized, max_steps=max_steps)
+    projection = project_planned_workout(
+        normalized, max_steps=max_steps, catalog_service=catalog_service
+    )
     marker = build_publication_marker(normalized)
     requested_date = _normalize_schedule_date(schedule_date)
 
