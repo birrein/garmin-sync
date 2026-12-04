@@ -173,7 +173,9 @@ requires it.
 Before prescribing a load, repetition target, or set count for an exercise:
 
 1. Resolve the exercise name and aliases across Garmin, Weight x Reps, and the
-   vault.
+   vault, consulting the packaged shared catalog `src/training_sync/data/exercise_catalog.toml`
+   for verified provider equivalences and mapping conditions. Keep personal
+   profile decisions and Weight x Reps IDs in their existing local sources.
 2. Find the latest three completed exposures across all strength-session
    families. Do not treat a routine name as an exercise-history boundary.
 3. Open any dedicated tracker or method note named by the user or linked from a
@@ -271,8 +273,12 @@ muscular failure when the user describes it.
   keeping preparation low-fatigue. A single-repetition approach requires a new
   explicit request from the user.
 
-When the user explicitly requests publication, hand the approved prescription
-to `training-sync` and follow its `AGENTS.md` and Garmin grouping specification.
+When the user explicitly requests publication, consult the shared exercise
+catalog for provider identities, evidence, and allowed route policy; hand the
+approved prescription to `training-sync` and follow its `AGENTS.md` and Garmin
+grouping specification. Preserve per-arm repetitions/load and both-side
+execution for unilateral series, and verify the exact expanded exercise/rest
+sequence, group counts, and `skipLastRestStep` values after publishing.
 For equal sets with a different transition, that publisher uses
 `skipLastRestStep=true` plus one external prescribed rest; with equal rests it
 uses `false` without an extra transition. Retain the publisher's explicit final

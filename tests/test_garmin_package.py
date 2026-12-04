@@ -21,6 +21,10 @@ def test_training_sync_garmin_package_exposes_adapters_and_exercise_data():
     assert exercise_data.is_file()
     assert exercise_data.read_text(encoding="utf-8").startswith("{")
 
+    catalog_data = resources.files("training_sync").joinpath("data", "exercise_catalog.toml")
+    assert catalog_data.is_file()
+    assert "katana_triceps_extension" in catalog_data.read_text(encoding="utf-8")
+
 
 def test_training_sync_source_does_not_import_legacy_namespace():
     package_root = Path(__file__).parents[1] / "src" / "training_sync"

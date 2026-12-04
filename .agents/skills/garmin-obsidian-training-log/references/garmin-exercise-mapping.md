@@ -1,53 +1,32 @@
 # Garmin Exercise Mapping
 
-Use this file before searching the Garmin exercise picker. For the `Dumbbell Rear Delt Raise` and `Pull Up` entries below, the right-hand name is the exact exercise name to put in the `import-strength` JSON; Garmin Connect may display a different human-readable label for the mapped exercise.
+Use `src/training_sync/data/exercise_catalog.toml` as the source for exercise identities, provider names, evidence and routing policies. The Garmin provider dictionary at `src/training_sync/garmin/garmin_exercises.json` contains native names and enums; intentional legacy overrides in the shared catalog take precedence over conflicting generic entries (notably standard pull-ups).
 
-## Confirmed mappings
+## Selecting a mapping
 
-- `Skullcrusher` -> `Lying EZ-Bar Triceps Extension`
-- `Dumbbell Rear Delt Raise` -> `Bent Over Lateral Raise`
-- `Barbell Hip Thrust` -> `Barbell Hip Thrust with Bench`
-- `Tuck Dragon Flag` -> `Reverse Crunch on a Bench`
+1. Find the original exercise by its identity, aliases or exact source-provider names. If several identities match, ask about that exercise.
+2. Consult its Garmin binding, equivalence, verification and mapping policy. Existing legacy routes and explicitly authorized directional approximations are distinct from new verified exact routes. An `unverified` entry is a workflow suggestion, not an automatic route.
+3. For `legacy_override`, pass the original exact Fitbod/source alias in the import payload, not a Garmin enum or generic picker label (e.g. `Pull Up`, not `PULL_UP`). For a recorded workflow-only substitution, use the Garmin binding's import-safe name; preserve the real exercise in the note and Weight x Reps. Never infer a Weight x Reps name or ID from a Garmin substitute.
+4. Otherwise prefer an exact equipment and movement match. Use prior notes only as evidence, not as a replacement for the shared catalog. Ask if multiple plausible choices remain.
 
-For `Tuck Dragon Flag`, also set this exact Garmin activity description:
+## Operational conditions for completed imports
+
+Completed-import set payloads cannot represent per-set execution instructions. For `katana_triceps_extension`, keep the actual unilateral identity and add this activity description:
+
+```text
+Katana unilateral: one arm at a time; repetitions and load are per arm; complete both arms before resting.
+```
+
+For `tuck_dragon_flag`, set this exact activity description:
 
 ```text
 Equivalencia en Garmin: "Reverse Crunch on a Bench" reemplaza a "Tuck Dragon Flag", que fue el ejercicio realmente realizado.
 ```
 
-After saving, read the same activity back and verify the description. Keep
-`Tuck Dragon Flag` as the real exercise name in the daily note and Weight x
-Reps; the alias applies only to Garmin.
-
-These mappings were explicitly confirmed by the user and should be preferred unless the user says otherwise.
-
-## Common defaults already used in this workspace
-
-- `Back Squat` -> `Barbell Back Squat`
-- `Standing Barbell Calf Raise` -> `Standing Barbell Calf Raise`
-- `Hanging Leg Raise` -> `Hanging Leg Raise`
-- `Hanging Knee Raise` -> `Hanging Knee Raise`
-- `Pull Up` -> `Pull Up`
-- `Dip` -> `Body-weight Dip`
-- `Barbell Bench Press` -> `Barbell Bench Press`
-- `Barbell Incline Bench Press` -> `Incline Barbell Bench Press`
-- `Bent Over Barbell Row` -> `Barbell Row`
-- `Incline Dumbbell Curl` -> `Incline Dumbbell Biceps Curl`
-- `Dumbbell Fly` -> `Dumbbell Fly`
-- `Dumbbell Bicep Curl` -> `Dumbbell Biceps Curl`
-- `Dumbbell Bulgarian Split Squat` -> `Dumbbell Bulgarian Split Squat`
-
-These are reasonable defaults for this workflow, but they are weaker than the confirmed mappings above.
-
-## Selection rules
-
-1. Prefer exact or near-exact equipment match.
-2. Prefer the same movement pattern over a generic muscle-group match.
-3. Prefer the Garmin name already used in prior daily notes when it is clearly the same exercise.
-4. If Garmin offers multiple plausible options and none is clearly best, ask about that one exercise before saving.
+After saving, read back the same activity and verify the exact required description(s), preserving unrelated description text. Keep the real exercise names in the daily note and Weight x Reps. A generic Garmin entry alone is not evidence of unilateral execution.
 
 ## Output naming
 
-- Garmin entry: use the Garmin exercise name selected in Connect.
-- `Weight x Reps` block: use the same Garmin-normalized name by default.
-- Daily note prose: use the workout title plus the `Weight x Reps` block; do not maintain a second competing naming scheme unless the user asks for it.
+- Garmin: use the selected native Garmin name or the original name when a catalog route handles it.
+- Weight x Reps and the daily note: retain the actual exercise name when the Garmin mapping is approximate. For exact mappings use the established naming convention and verified Weight x Reps resolution.
+- Do not maintain a second competing equivalence table in notes or skills.

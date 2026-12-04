@@ -175,7 +175,9 @@ Import a strength-training JSON document by providing its file path:
 training-sync garmin import-strength example_workout.json
 ```
 
-The package uses `src/training_sync/garmin/garmin_exercises.json` to map imported exercise names to Garmin enum IDs. If a mapping is missing or incorrect, update `FITBOD_CUSTOM_MAP` in `src/training_sync/garmin/exercise_mapping.py`.
+Garmin exercise identities and reviewed source-to-provider equivalences are maintained in the shared packaged TOML catalog at `src/training_sync/data/exercise_catalog.toml`. The Garmin provider enum/category must be checked against `src/training_sync/garmin/garmin_exercises.json`; do not add a second mapping table or edit the compatibility export in `exercise_mapping.py`. Keep local Weight x Reps IDs and aliases in `~/.config/training-sync/weightxreps-exercises.toml`; never copy personal IDs or vault configuration into the shared catalog.
+
+The TOML catalog is package data and is loaded by the shared catalog API. When adding an entry, reuse an existing stable identity, retain provenance and verification strength, distinguish approximate matches from exact equivalences, and leave unapproved/workflow-only choices without automatic routing policy. Provenance records where a claim came from; it is not verification. Policy-free exact Garmin routes require explicit `verified` or `user-confirmed` target verification, while the separately stored global identity remains resolvable on its own. Provider source names require exact equivalence and positive verification (`verified` or `user-confirmed`); missing, weakly described, unverified, and approximate source bindings are not source equivalences. `legacy_override` is exact-only; `authorized_approximation` is approximate-only. Unknown TOML fields are rejected to catch misspellings. Verify packaged Garmin names/enums and run the catalog and consumer tests before distribution.
 
 ### 2. Fetching Activities from Garmin
 
@@ -291,8 +293,10 @@ training-sync garmin workout preview examples/planned-running-power.json
 
 The preview is the exact executable sequence submitted to Garmin: warm-up,
 work, recovery, cooldown, exercise identity, reps/time/distance/lap
-termination, rests, bodyweight, total/per-hand load, and target bounds. The
-transport boundary sends mass as a numeric kilogram value plus Garmin's
+termination, rests, bodyweight, total/per-hand load, and target bounds. Planned
+unilateral descriptions retain per-arm load/reps and both-side execution; verify
+the expanded sequence and Garmin read-back, including the exact prescribed rest
+grouping (`skipLastRestStep` and any external transition rest). The transport boundary sends mass as a numeric kilogram value plus Garmin's
 structured kilogram unit, uses `null` for preferred strength termination units,
 and removes adapter-only fields from the provider DTO. Original exercise names,
 substitutions such as Dragon Flag -> Reverse Crunch on a Bench, and per-hand
