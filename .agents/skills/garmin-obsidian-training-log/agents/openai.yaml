@@ -1,0 +1,4 @@
+interface:
+  display_name: "Garmin Obsidian Training Log"
+  short_description: "Register or modify training logs"
+  default_prompt: "Use $garmin-obsidian-training-log to register or modify a completed Garmin Connect training activity in the matching Obsidian daily note and Weight x Reps, importing Fitbod strength screenshots into Garmin first when needed. Save and verify the default Garmin → vault → Weight x Reps flow unless I explicitly request fewer destinations."
